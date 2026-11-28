@@ -539,6 +539,19 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const channelUpdate = update?.channel_post || update?.edited_channel_post;
   if (channelUpdate) {
     try {
+      const channelText = String(channelUpdate.text || channelUpdate.caption || "").trim();
+      const channelChat = channelUpdate.chat;
+      // Channel posts arrive through channel_post updates, so handle the opt-in command
+      // here before the channel-indexing early return below.
+      if (update?.channel_post && channelChat?.id &&
+          (channelChat.type === "channel" || channelChat.type === "supergroup") &&
+          /^\/masenet_subscribe(?:@\w+)?$/i.test(channelText)) {
+        await ensureSubscribers(env);
+        await env.DB.prepare("INSERT INTO telegram_subscribers (chat_id,chat_type,title,active,updated_at) VALUES (?,?,?,1,datetime('now')) ON CONFLICT(chat_id) DO UPDATE SET chat_type=excluded.chat_type,title=excluded.title,active=1,updated_at=datetime('now')")
+          .bind(String(channelChat.id), String(channelChat.type), chatTitle(channelChat)).run();
+        await sendMessage(env, String(channelChat.id), "✅ This channel/group is now registered for MaseNet announcements. The owner can send launch and movie/drama updates here.");
+        return json({ ok: true, channelSubscribed: true });
+      }
       const indexed = await indexTelegramChannelPost(env.DB, channelUpdate);
       return json({ ok: true, channelPostIndexed: indexed });
     } catch (error) {
