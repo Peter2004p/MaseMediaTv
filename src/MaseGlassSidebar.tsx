@@ -29,6 +29,8 @@ export default function MaseGlassSidebar() {
       event.preventDefault();
       setExpanded(value => { const next = !value; setSidebarWidth(next ? 256 : 64); return next; });
     };
+    const onHeaderToggle = () => toggleSidebarRef.current?.();
+    window.addEventListener('masenet:toggle-sidebar', onHeaderToggle);
     window.addEventListener('hashchange', syncRoute);
     window.addEventListener('keydown', onKey);
     const observer = new MutationObserver(syncUnread);
@@ -37,6 +39,7 @@ export default function MaseGlassSidebar() {
     void syncLiveVisitors();
     const liveTimer = window.setInterval(() => void syncLiveVisitors(), 30000);
     return () => {
+      window.removeEventListener('masenet:toggle-sidebar', onHeaderToggle);
       window.removeEventListener('hashchange', syncRoute);
       window.removeEventListener('keydown', onKey);
       window.clearInterval(liveTimer);
@@ -47,11 +50,14 @@ export default function MaseGlassSidebar() {
   if (route.startsWith('#/admin') || route.startsWith('#/episode/')) return null;
 
   const invoke = (action: () => void) => { action(); setDrawerOpen(false); };
+  const toggleSidebarRef = useRef<(() => void) | null>(null);
   const toggleSidebar = () => {
     if (dragged.current) { dragged.current = false; return; }
     if (window.matchMedia('(max-width: 760px)').matches) { setDrawerOpen(value => !value); return; }
     setExpanded(value => { const next = !value; setSidebarWidth(next ? 256 : 64); return next; });
   };
+  toggleSidebarRef.current = toggleSidebar;
+
   const items: Item[] = [
     { label: 'Home', icon: House, action: () => { window.location.hash = '#/home'; }, tone: 'home' },
     { label: 'Search', icon: Search, action: () => { (document.querySelector('.maseSearchToggle') as HTMLButtonElement | null)?.click(); }, tone: 'search' },
