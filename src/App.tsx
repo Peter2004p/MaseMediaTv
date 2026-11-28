@@ -1230,13 +1230,13 @@ function BroadcastManager({broadcasts,setBroadcasts,setError,setSuccess,error,su
 
 function LaunchCampaignManager({setError,setSuccess}:{setError:(x:string)=>void;setSuccess:(x:string)=>void}){
  const [posts,setPosts]=useState([
-  {title:'🚀 MaseNet Mini App Is Fully Ready!',caption:'Our Mini App is ready to use inside Telegram. Explore movies, dramas, Chinese dramas, K-dramas, mini-series and anime. Open MaseNet from the official bot and follow the verification steps if prompted.',mediaUrl:''},
-  {title:'🤖 Meet Your MaseNet AI Assistants',caption:'Get help inside the Mini App and through our Telegram bot. Ask about finding titles, using features, downloads, playback, subtitles and common issues. If a problem cannot be resolved, request owner support.',mediaUrl:''},
-  {title:'🔎 How Telegram Search Works',caption:'Open our Telegram bot and send the movie or drama title you want to find. Review matching results and select the correct title. If it is missing, submit the exact title as a request for review.',mediaUrl:''},
-  {title:'🛠️ 24/7 Download & Playback Support',caption:'If a downloaded file will not open or play, tell the assistant your device, file type and any error shown. Follow its troubleshooting steps. If it cannot solve the issue, ask for escalation to the Mase Media TV owner.',mediaUrl:''}
+  {title:'🚀 MaseNet Mini App Is Fully Ready!',caption:'Our Mini App is ready to use inside Telegram. Explore movies, dramas, Chinese dramas, K-dramas, mini-series and anime. Open MaseNet from the official bot and follow the verification steps if prompted.',mediaUrl:''},buttonEnabled:true,buttonLabel:'🚀 Open MaseNet',buttonUrl:''},
+  {title:'🤖 Meet Your MaseNet AI Assistants',caption:'Get help inside the Mini App and through our Telegram bot. Ask about finding titles, using features, downloads, playback, subtitles and common issues. If a problem cannot be resolved, request owner support.',mediaUrl:''},buttonEnabled:true,buttonLabel:'🚀 Open MaseNet',buttonUrl:''},
+  {title:'🔎 How Telegram Search Works',caption:'Open our Telegram bot and send the movie or drama title you want to find. Review matching results and select the correct title. If it is missing, submit the exact title as a request for review.',mediaUrl:''},buttonEnabled:true,buttonLabel:'🚀 Open MaseNet',buttonUrl:''},
+  {title:'🛠️ 24/7 Download & Playback Support',caption:'If a downloaded file will not open or play, tell the assistant your device, file type and any error shown. Follow its troubleshooting steps. If it cannot solve the issue, ask for escalation to the Mase Media TV owner.',mediaUrl:'',buttonEnabled:true,buttonLabel:'🚀 Open MaseNet',buttonUrl:''},
  ]);
  const [uploading,setUploading]=useState<number|null>(null),[publishing,setPublishing]=useState(false),[report,setReport]=useState('');
- const update=(index:number,key:'title'|'caption'|'mediaUrl',value:string)=>setPosts(current=>current.map((post,i)=>i===index?{...post,[key]:value}:post));
+ const update=(index:number,key:'title'|'caption'|'mediaUrl'|'buttonLabel'|'buttonUrl'|'buttonEnabled',value:string|boolean)=>setPosts(current=>current.map((post,i)=>i===index?{...post,[key]:value}:post));
  const upload=async(index:number,file:File|null)=>{
   if(!file)return;
   if(!['image/jpeg','image/png','image/webp'].includes(file.type)){setError('Choose a JPG, PNG or WebP poster for post '+(index+1)+'.');return}
@@ -1252,7 +1252,7 @@ function LaunchCampaignManager({setError,setSuccess}:{setError:(x:string)=>void;
   if(posts.some(post=>!post.title.trim()||!post.caption.trim())){setError('Every launch post needs a title and caption.');return}
   setPublishing(true);
   try{
-   const result=await api.post('/api/telegram/launch-broadcast',{campaignId:'masenet-miniapp-launch-2026',posts:posts.map(post=>({...post,buttonLabel:'🚀 Open MaseNet'}))});
+   const result=await api.post('/api/telegram/launch-broadcast',{campaignId:'masenet-miniapp-launch-2026',posts:posts.map(post=>({...post}))});
    const data=result.data||{};
    const lines=(data.channels||[]).map((channel:any)=>channel.channel+': '+channel.postsDelivered+'/4 posts'+(channel.pinned?' · main post pinned':' · main post not pinned')+(channel.errors?.length?' · '+channel.errors.join(' | '):''));
    setReport(lines.join('\n')||data.error||'No channel delivery report was returned.');
@@ -1269,6 +1269,8 @@ function LaunchCampaignManager({setError,setSuccess}:{setError:(x:string)=>void;
     <label style={{display:'grid',gap:5,fontSize:13}}>Post title<input value={post.title} onChange={e=>update(index,'title',e.target.value)}/></label>
     <label style={{display:'grid',gap:5,fontSize:13}}>Caption<textarea rows={3} value={post.caption} onChange={e=>update(index,'caption',e.target.value)}/></label>
     <label style={{display:'grid',gap:5,fontSize:13}}>Upload poster from your phone<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>void upload(index,e.currentTarget.files?.[0]||null)}/><small>{uploading===index?'Uploading poster…':post.mediaUrl?'Poster uploaded and ready':'Choose a JPG, PNG or WebP image (max 10MB).'}</small></label>
+    <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13}}><input type="checkbox" checked={post.buttonEnabled} onChange={e=>update(index,'buttonEnabled',e.target.checked)}/> Add an inline URL button to this post</label>
+    {post.buttonEnabled&&<><label style={{display:'grid',gap:5,fontSize:13}}>Button text<input maxLength={64} value={post.buttonLabel} onChange={e=>update(index,'buttonLabel',e.target.value)} placeholder="e.g. Open MaseNet"/></label><label style={{display:'grid',gap:5,fontSize:13}}>Button URL (optional)<input type="url" value={post.buttonUrl} onChange={e=>update(index,'buttonUrl',e.target.value)} placeholder="https://example.com or leave blank for MaseNet"/><small>Use an HTTPS link. Leave blank to link to MaseNet automatically.</small></label></>}
     {post.mediaUrl&&<img src={post.mediaUrl} alt={'Launch poster '+(index+1)} style={{width:110,maxHeight:140,objectFit:'cover',borderRadius:10}}/>}
    </div>)}
   </div>
