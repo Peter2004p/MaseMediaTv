@@ -5258,3 +5258,120 @@ body:has(.app.theme-light),
     min-width:190%!important;
   }
 }
+
+
+/* MaseMediaTv header wordmark: keep the complete brand visible on every phone size. */
+.app>header.nav.maseReferenceHeader{
+  display:grid!important;
+  grid-template-columns:48px minmax(0,1fr) 48px!important;
+  align-items:center!important;
+  gap:10px!important;
+  width:calc(100% - 24px)!important;
+  min-height:76px!important;
+  height:auto!important;
+  max-height:none!important;
+  padding:9px 12px!important;
+  overflow:visible!important;
+  box-sizing:border-box!important;
+}
+.app>header.nav.maseReferenceHeader>.maseReferenceMenu{
+  display:grid!important;
+  place-items:center!important;
+  width:48px!important;
+  height:48px!important;
+  min-width:48px!important;
+  min-height:48px!important;
+  border-radius:17px!important;
+}
+.app>header.nav.maseReferenceHeader>.brand{
+  display:flex!important;
+  align-items:center!important;
+  justify-content:center!important;
+  width:100%!important;
+  min-width:0!important;
+  max-width:none!important;
+  height:auto!important;
+  min-height:48px!important;
+  padding:2px 0!important;
+  gap:9px!important;
+  overflow:visible!important;
+  white-space:nowrap!important;
+}
+.app>header.nav.maseReferenceHeader>.brand .brandLogo{
+  display:block!important;
+  width:46px!important;
+  height:46px!important;
+  min-width:46px!important;
+  max-width:46px!important;
+  max-height:46px!important;
+  flex:0 0 46px!important;
+  object-fit:contain!important;
+  border-radius:12px!important;
+}
+.app>header.nav.maseReferenceHeader>.brand .brandName{
+  display:block!important;
+  max-width:none!important;
+  min-width:0!important;
+  overflow:visible!important;
+  text-overflow:clip!important;
+  white-space:nowrap!important;
+  font-size:clamp(16px,2.1vw,22px)!important;
+  line-height:1.1!important;
+  font-weight:900!important;
+  letter-spacing:-.045em!important;
+}
+.app>header.nav.maseReferenceHeader>.maseSearchToggle{
+  display:grid!important;
+  place-items:center!important;
+  width:48px!important;
+  height:48px!important;
+  min-width:48px!important;
+  min-height:48px!important;
+  padding:0!important;
+  border-radius:50%!important;
+}
+.app>header.nav.maseReferenceHeader>.maseSearchToggle svg{width:29px!important;height:29px!important}
+@media(max-width:560px){
+  .app>header.nav.maseReferenceHeader{
+    grid-template-columns:44px minmax(0,1fr) 44px!important;
+    width:calc(100% - 16px)!important;
+    min-height:68px!important;
+    margin:6px 8px 0!important;
+    padding:7px 9px!important;
+    gap:6px!important;
+    border-radius:25px!important;
+  }
+  .app>header.nav.maseReferenceHeader>.maseReferenceMenu,
+  .app>header.nav.maseReferenceHeader>.maseSearchToggle{
+    width:44px!important;
+    height:44px!important;
+    min-width:44px!important;
+    min-height:44px!important;
+  }
+  .app>header.nav.maseReferenceHeader>.brand{
+    justify-content:center!important;
+    gap:7px!important;
+    min-height:46px!important;
+  }
+  .app>header.nav.maseReferenceHeader>.brand .brandLogo{
+    width:39px!important;
+    height:39px!important;
+    min-width:39px!important;
+    max-width:39px!important;
+    max-height:39px!important;
+    flex-basis:39px!important;
+  }
+  .app>header.nav.maseReferenceHeader>.brand .brandName{
+    font-size:clamp(15px,4.25vw,18px)!important;
+    letter-spacing:-.04em!important;
+  }
+  .app>header.nav.maseReferenceHeader>.maseSearchToggle svg{width:27px!important;height:27px!important}
+  .app>header.nav.maseReferenceHeader>.navActions{display:none!important}
+}
+@media(max-width:370px){
+  .app>header.nav.maseReferenceHeader{grid-template-columns:40px minmax(0,1fr) 40px!important;gap:4px!important;padding-inline:7px!important}
+  .app>header.nav.maseReferenceHeader>.maseReferenceMenu,
+  .app>header.nav.maseReferenceHeader>.maseSearchToggle{width:40px!important;height:40px!important;min-width:40px!important;min-height:40px!important}
+  .app>header.nav.maseReferenceHeader>.brand .brandLogo{width:35px!important;height:35px!important;min-width:35px!important;max-width:35px!important;flex-basis:35px!important}
+  .app>header.nav.maseReferenceHeader>.brand .brandName{font-size:15px!important}
+}
