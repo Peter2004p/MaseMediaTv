@@ -113,6 +113,23 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
         if (index === 0 && previous.status === "pinned") report.pinned = true;
         continue;
       }
+      if (index === 0 && previous?.status === "sent_unpinned" && previous.message_id) {
+        try {
+          await telegramCall(token, "pinChatMessage", { chat_id: destination.chatId, message_id: previous.message_id, disable_notification: true });
+          await env.DB.prepare("UPDATE telegram_launch_delivery_log SET status='pinned',error=NULL,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
+            .bind(campaignId, destination.chatId, index).run();
+          report.pinned = true;
+        } catch (error) {
+          const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
+          await env.DB.prepare("UPDATE telegram_launch_delivery_log SET status='sent_unpinned',error=?,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
+            .bind(message, campaignId, destination.chatId, index).run();
+          report.errors.push("Main post pin: " + message);
+          failed++;
+        }
+        report.postsDelivered++;
+        delivered++;
+        continue;
+      }
 
       await env.DB.prepare(`INSERT INTO telegram_launch_delivery_log (campaign_id,chat_id,post_index,status)
         VALUES (?,?,?,'sending')
@@ -131,19 +148,24 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
         const messageId = Number(sent.result?.message_id || 0);
         if (!messageId) throw new Error("Telegram did not return a message ID.");
         let status = "sent";
-        if (index === 0) {
-          await telegramCall(token, "pinChatMessage", {
-            chat_id: destination.chatId,
-            message_id: messageId,
-            disable_notification: true
-          });
-          status = "pinned";
-          report.pinned = true;
-        }
         await env.DB.prepare("UPDATE telegram_launch_delivery_log SET status=?,message_id=?,error=NULL,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
-          .bind(status, messageId, campaignId, destination.chatId, index).run();
+          .bind(index === 0 ? "sent_unpinned" : status, messageId, campaignId, destination.chatId, index).run();
         report.postsDelivered++;
         delivered++;
+        if (index === 0) {
+          try {
+            await telegramCall(token, "pinChatMessage", { chat_id: destination.chatId, message_id: messageId, disable_notification: true });
+            await env.DB.prepare("UPDATE telegram_launch_delivery_log SET status='pinned',error=NULL,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
+              .bind(campaignId, destination.chatId, index).run();
+            report.pinned = true;
+          } catch (error) {
+            const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
+            await env.DB.prepare("UPDATE telegram_launch_delivery_log SET status='sent_unpinned',error=?,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
+              .bind(message, campaignId, destination.chatId, index).run();
+            report.errors.push("Main post pin: " + message);
+            failed++;
+          }
+        }
       } catch (error) {
         const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
         await env.DB.prepare("UPDATE telegram_launch_delivery_log SET status='failed',error=?,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
