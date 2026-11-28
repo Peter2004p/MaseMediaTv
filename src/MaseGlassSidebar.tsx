@@ -18,6 +18,7 @@ export default function MaseGlassSidebar() {
   const [liveVisitors, setLiveVisitors] = useState<number | null>(null);
   const drag = useRef<{ x: number; width: number } | null>(null);
   const dragged = useRef(false);
+  const toggleSidebarRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const syncRoute = () => setRoute(window.location.hash || '#/home');
@@ -50,7 +51,6 @@ export default function MaseGlassSidebar() {
   if (route.startsWith('#/admin') || route.startsWith('#/episode/')) return null;
 
   const invoke = (action: () => void) => { action(); setDrawerOpen(false); };
-  const toggleSidebarRef = useRef<(() => void) | null>(null);
   const toggleSidebar = () => {
     if (dragged.current) { dragged.current = false; return; }
     if (window.matchMedia('(max-width: 760px)').matches) { setDrawerOpen(value => !value); return; }
