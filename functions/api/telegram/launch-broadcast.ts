@@ -12,6 +12,7 @@ type LaunchPost = {
   mediaUrl: string;
   buttonLabel?: string;
   buttonUrl?: string;
+  buttonEnabled?: boolean;
 };
 
 type TelegramResult = {
@@ -52,6 +53,8 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
       return json({ error: "Post " + (index + 1) + " needs a title, caption and public HTTPS image URL." }, 400);
     }
     if (post.caption.length > 950) return json({ error: "Post " + (index + 1) + " caption must be 950 characters or fewer." }, 400);
+    if (post.buttonEnabled !== false && post.buttonUrl && !/^https:\/\//i.test(String(post.buttonUrl).trim())) return json({ error: "Post " + (index + 1) + " button URL must use HTTPS." }, 400);
+    if (post.buttonLabel && String(post.buttonLabel).length > 64) return json({ error: "Post " + (index + 1) + " button text must be 64 characters or fewer." }, 400);
   }
 
   const campaignId = String(body.campaignId || "masenet-miniapp-launch-2026").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
@@ -136,14 +139,15 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
         ON CONFLICT(campaign_id,chat_id,post_index) DO UPDATE SET status='sending',error=NULL,updated_at=datetime('now')`
       ).bind(campaignId, destination.chatId, index).run();
 
-      const buttonUrl = /^https:\/\//i.test(String(post.buttonUrl || "")) ? String(post.buttonUrl) : appUrl;
-      const replyMarkup = { inline_keyboard: [[{ text: String(post.buttonLabel || "🚀 Open MaseNet").slice(0, 64), url: buttonUrl }]] };
+      const buttonEnabled = post.buttonEnabled !== false;
+      const buttonUrl = String(post.buttonUrl || "").trim() || appUrl;
+      const replyMarkup = buttonEnabled ? { inline_keyboard: [[{ text: String(post.buttonLabel || "🚀 Open MaseNet").trim().slice(0, 64) || "🚀 Open MaseNet", url: buttonUrl }]] } : undefined;
       try {
         const sent = await telegramCall(token, "sendPhoto", {
           chat_id: destination.chatId,
           photo: post.mediaUrl.trim(),
           caption: (post.title.trim() + "\n\n" + post.caption.trim()).slice(0, 1024),
-          reply_markup: replyMarkup
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {})
         });
         const messageId = Number(sent.result?.message_id || 0);
         if (!messageId) throw new Error("Telegram did not return a message ID.");
