@@ -1228,6 +1228,7 @@ function BroadcastManager({broadcasts,setBroadcasts,setError,setSuccess,error,su
  </div>
 }
 
+// Four independently configurable Telegram launch posts; keep button fields inside each post object.
 function LaunchCampaignManager({setError,setSuccess}:{setError:(x:string)=>void;setSuccess:(x:string)=>void}){
  const [posts,setPosts]=useState([
   {title:'🚀 MaseNet Mini App Is Fully Ready!',caption:'Our Mini App is ready to use inside Telegram. Explore movies, dramas, Chinese dramas, K-dramas, mini-series and anime. Open MaseNet from the official bot and follow the verification steps if prompted.',mediaUrl:''},buttonEnabled:true,buttonLabel:'🚀 Open MaseNet',buttonUrl:''},
