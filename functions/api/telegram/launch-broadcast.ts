@@ -17,7 +17,7 @@ type LaunchPost = {
 type TelegramResult = {
   ok?: boolean;
   description?: string;
-  result?: { message_id?: number; chat?: { id?: number; title?: string; username?: string } };
+  result?: { id?: number; title?: string; username?: string; message_id?: number; chat?: { id?: number; title?: string; username?: string } };
 };
 
 const OFFICIAL_CHANNELS = ["@MaseMediaTv", "@MoonDramaC"];
