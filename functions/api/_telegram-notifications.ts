@@ -164,10 +164,18 @@ export async function sendTelegramTitleNotifications(
         const mainText = "🔔 NEW EPISODE OUT!\n\n" + titleLine + "\n\nOpen the channel post for the episode update.";
         for (const mainChannel of mainChannels) {
           try {
-            await api("sendMessage", {
-              chat_id: mainChannel, text: mainText,
-              reply_markup: { inline_keyboard: [[{ text: "📢 Channel Post", url: channelPostUrl }]] }
-            });
+            const channelPostButton = { inline_keyboard: [[{ text: "📢 Channel Post", url: channelPostUrl }]] };
+            if (poster.startsWith("https://")) {
+              await api("sendPhoto", {
+                chat_id: mainChannel, photo: poster, caption: mainText,
+                reply_markup: channelPostButton
+              });
+            } else {
+              await api("sendMessage", {
+                chat_id: mainChannel, text: mainText,
+                reply_markup: channelPostButton
+              });
+            }
           } catch (mainError) {
             console.error("Main channel episode announcement failed for " + mainChannel + ":", mainError instanceof Error ? mainError.message : String(mainError));
           }
