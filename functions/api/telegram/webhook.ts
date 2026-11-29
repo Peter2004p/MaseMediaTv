@@ -42,7 +42,18 @@ async function telegramCall(env: Env, method: string, payload: unknown) {
   return data;
 }
 async function sendMessage(env: Env, chatId: string | number, text: string, replyMarkup?: unknown, parseMode?: "HTML") {
-  await telegramCall(env, "sendMessage", { chat_id: chatId, text: text.slice(0, 4000), disable_web_page_preview: false, ...(parseMode ? { parse_mode: parseMode } : {}), ...(replyMarkup ? { reply_markup: replyMarkup } : {}) });
+  try {
+    await telegramCall(env, "sendMessage", { chat_id: chatId, text: text.slice(0, 4000), disable_web_page_preview: false, ...(parseMode ? { parse_mode: parseMode } : {}), ...(replyMarkup ? { reply_markup: replyMarkup } : {}) });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // A user can block the bot at any time. Treat permanent recipient failures as a normal
+    // Telegram update outcome so they cannot turn a webhook request into a Worker exception.
+    if (/bot was blocked by the user|user is deactivated|chat not found/i.test(message)) {
+      console.warn("MaseNet Telegram message skipped for unavailable recipient:", String(chatId));
+      return;
+    }
+    throw error;
+  }
 }
 async function sendTyping(env: Env, chatId: string | number) {
   try { await telegramCall(env, "sendChatAction", { chat_id: chatId, action: "typing" }); } catch { /* Typing is optional. */ }
@@ -560,6 +571,18 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
   }
   try { await ensureSubscribers(env); } catch { return json({ error: "Telegram subscriber storage is unavailable." }, 503); }
+
+  // Telegram notifies the webhook when a user blocks the bot. Do not attempt to
+  // send a verification or welcome message back to that unavailable chat.
+  if (update?.my_chat_member?.chat?.id) {
+    const memberUpdate = update.my_chat_member;
+    const status = String(memberUpdate?.new_chat_member?.status || "").toLowerCase();
+    if (status === "kicked" || status === "left") {
+      await env.DB.prepare("UPDATE telegram_subscribers SET active=0,updated_at=datetime('now') WHERE chat_id=?")
+        .bind(String(memberUpdate.chat.id)).run().catch(() => {});
+      return json({ ok: true, recipientUnavailable: true });
+    }
+  }
 
   const message = update?.message || update?.channel_post || (update?.my_chat_member?.chat ? update.my_chat_member : null);
   const chat = message?.chat;
