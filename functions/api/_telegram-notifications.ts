@@ -99,19 +99,19 @@ export async function sendTelegramTitleNotifications(
         .bind(String(title.id || title.name || "unknown"), season, episode).run();
       if (!Number(claimed.meta?.changes || 0)) continue;
       try {
-        const downloadGuide = "⬇️ HOW TO DOWNLOAD YOUR EPISODE\\n\\n" +
-          "1. Tap the Download in MaseNet button below.\\n" +
-          "2. Wait a moment for the episode page to load.\\n" +
-          "3. Follow the instructions shown on the page.\\n" +
-          "4. Tap Get Episode.\\n" +
-          "5. Choose your preferred quality: 480p, 720p, 1080p or 4K (when available).\\n" +
-          "6. Tap Continue to Download.\\n" +
-          "7. Your download will be sent to your MaseNet Telegram bot chat.\\n\\n" +
+        const downloadGuide = "⬇️ HOW TO DOWNLOAD YOUR EPISODE\n\n" +
+          "1. Tap the Download in MaseNet button below.\n" +
+          "2. Wait a moment for the episode page to load.\n" +
+          "3. Follow the instructions shown on the page.\n" +
+          "4. Tap Get Episode.\n" +
+          "5. Choose your preferred quality: 480p, 720p, 1080p or 4K (when available).\n" +
+          "6. Tap Continue to Download.\n" +
+          "7. Your download will be sent to your MaseNet Telegram bot chat.\n\n" +
           "If it takes a little while, please wait for the bot to finish preparing your download.";
-        const individualText = "🍿 NEW EPISODE OUT!\\n\\n" + titleLine + "\\n\\n" + downloadGuide;
+        const individualText = "🍿 NEW EPISODE OUT!\n\n" + titleLine + "\n\n" + downloadGuide;
         let individualMessage: { message_id?: number; chat?: { username?: string } } = {};
         const downloadButton = { inline_keyboard: [[{ text: "⬇️ Download in MaseNet", url: episodeMiniAppLink }]] };
-        if (/^https:\\/\\//i.test(poster)) {
+        if (poster.startsWith("https://")) {
           try {
             individualMessage = await api("sendPhoto", {
               chat_id: individualChatId, photo: poster, caption: individualText.slice(0, 1024),
@@ -138,14 +138,14 @@ export async function sendTelegramTitleNotifications(
             : "https://t.me/" + channelUsername;
         await env.DB.prepare("INSERT OR REPLACE INTO telegram_episode_channel_entries (title_id,season,episode,channel_id,channel_username,message_id) VALUES (?,?,?,?,?,?)")
           .bind(String(title.id || title.name || "unknown"), season, episode, individualChatId, channelUsername, messageId).run();
-        const indexText = "⬇️ <b>HOW TO DOWNLOAD YOUR EPISODES</b>\\n\\n" +
-          "1. Tap the <b>Download in MaseNet</b> button under the episode announcement.\\n" +
-          "2. Wait a moment for the episode page to load.\\n" +
-          "3. Follow the instructions shown on the page.\\n" +
-          "4. Tap <b>Get Episode</b>.\\n" +
-          "5. Choose your preferred quality: <b>480p, 720p, 1080p or 4K</b> (when available).\\n" +
-          "6. Tap <b>Continue to Download</b>.\\n" +
-          "7. The episode file will be sent to your MaseNet Telegram bot chat.\\n\\n" +
+        const indexText = "⬇️ <b>HOW TO DOWNLOAD YOUR EPISODES</b>\n\n" +
+          "1. Tap the <b>Download in MaseNet</b> button under the episode announcement.\n" +
+          "2. Wait a moment for the episode page to load.\n" +
+          "3. Follow the instructions shown on the page.\n" +
+          "4. Tap <b>Get Episode</b>.\n" +
+          "5. Choose your preferred quality: <b>480p, 720p, 1080p or 4K</b> (when available).\n" +
+          "6. Tap <b>Continue to Download</b>.\n" +
+          "7. The episode file will be sent to your MaseNet Telegram bot chat.\n\n" +
           "Please wait while your download is being prepared.";
         const indexRow = await env.DB.prepare("SELECT message_id FROM telegram_episode_channel_index WHERE title_id=?").bind(String(title.id || title.name || "unknown")).first<{ message_id: number }>();
         if (indexRow?.message_id) {
@@ -161,7 +161,7 @@ export async function sendTelegramTitleNotifications(
             await api("pinChatMessage", { chat_id: individualChatId, message_id: Number(indexMessage.message_id), disable_notification: true }).catch(() => ({}));
           }
         }
-        const mainText = "🔔 NEW EPISODE OUT!\\n\\n" + titleLine + "\\n\\nOpen the channel post for the episode update.";
+        const mainText = "🔔 NEW EPISODE OUT!\n\n" + titleLine + "\n\nOpen the channel post for the episode update.";
         for (const mainChannel of mainChannels) {
           try {
             await api("sendMessage", {
