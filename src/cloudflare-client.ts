@@ -8,10 +8,14 @@ async function request<T=any>(method:string,path:string,body?:unknown,params?:Re
   const url=new URL(path,window.location.origin);
   if(params) for(const [k,v] of Object.entries(params)) url.searchParams.set(k,v);
   const headers:Record<string,string>={};
-  if(body!==undefined)headers["Content-Type"]="application/json";
+  // Preserve multipart bodies so browser fetch can add the required boundary.
+  // JSON.stringify(FormData) produces {}, which made poster uploads arrive as
+  // empty JSON and triggered the legacy "filename and base64" validation.
+  const isFormData=typeof FormData!=="undefined"&&body instanceof FormData;
+  if(body!==undefined&&!isFormData)headers["Content-Type"]="application/json";
   const profileId=url.searchParams.get("profileId")||(body&&typeof body==="object"&&"profileId" in body?String((body as any).profileId||""):"");
   if(profileId){try{const unlock=sessionStorage.getItem("masenet-profile-unlock-"+profileId);if(unlock)headers["X-MaseNet-Profile-Unlock"]=unlock}catch{}}
-  const response=await fetch(url.toString(),{method,credentials:"include",headers,body:body===undefined?undefined:JSON.stringify(body)});
+  const response=await fetch(url.toString(),{method,credentials:"include",headers,body:body===undefined?undefined:isFormData?body as FormData:JSON.stringify(body)});
   const text=await response.text();
   let data:any={}; try{data=text?JSON.parse(text):{}}catch{data={message:text}}
   if(!response.ok){if(response.status===423&&profileId){try{sessionStorage.removeItem("masenet-profile-unlock-"+profileId)}catch{}}throw new Error(data?.error||data?.message||`Request failed (${response.status})`);}
