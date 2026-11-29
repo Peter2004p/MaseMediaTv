@@ -16,3 +16,15 @@
 .mnv2-help-icon{width:36px;height:36px;flex:0 0 36px;display:grid;place-items:center;border-radius:11px;background:rgba(0,229,255,.15);color:#79efff}
 .mnv2-help-copy{display:flex;flex:1;min-width:0;flex-direction:column;gap:3px}.mnv2-help-copy b{font-size:12px;color:#fff}.mnv2-help-copy small{font-size:10px;line-height:1.3;color:#b7cde0}.mnv2-help-action{white-space:nowrap;color:#80f1d0;font-size:9px;font-weight:900;letter-spacing:.04em}
 .mnv2-help:focus-visible{outline:2px solid #00e5ff;outline-offset:3px}
+
+/* Defensive overlay lock: suppress every navigation trigger while either full-screen flow is active. */
+body:has(.mnv2-overlay) .maseReferenceMenu,
+body:has(.mnv2-overlay) .maseSidebarMobileTrigger,
+body:has(.mnv2-overlay) .maseSidebarEdgeToggle,
+body:has(.mnv2-overlay) .maseGlassSidebar,
+body:has(.mnTourOverlay) .maseReferenceMenu,
+body:has(.mnTourOverlay) .maseSidebarMobileTrigger,
+body:has(.mnTourOverlay) .maseSidebarEdgeToggle,
+body:has(.mnTourOverlay) .maseGlassSidebar{display:none!important;visibility:hidden!important;pointer-events:none!important}
+body:has(.mnv2-overlay),body:has(.mnTourOverlay){overflow:hidden!important}
+.mnTourOverlay{z-index:1000000!important}
