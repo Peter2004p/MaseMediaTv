@@ -72,7 +72,9 @@ export async function sendTelegramTitleNotifications(
     const poster = String(title.posterUrl || "").trim();
     const titleName = String(title.name || "Untitled").trim().slice(0, 180);
     const episodeMiniAppUrl = (season: number, episode: number) => "https://t.me/MaseTv_Bot?startapp=" + encodeURIComponent("episode_" + String(title.id || "") + "_" + season + "_" + episode);
-    const mainChannel = "@MaseMediaTv";
+    // Main audience channels receive a pointer to the original episode channel post.
+    // Keep this announcement free of direct Mini App episode links/buttons.
+    const mainChannels = ["@MaseMediaTv", "@MoonDramaC"];
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_episode_notification_log (
       title_id TEXT NOT NULL, season INTEGER NOT NULL, episode INTEGER NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -161,14 +163,16 @@ export async function sendTelegramTitleNotifications(
             await api("pinChatMessage", { chat_id: individualChatId, message_id: Number(indexMessage.message_id), disable_notification: true }).catch(() => ({}));
           }
         }
-        const mainText = "🔔 NEW EPISODE OUT!\n\n" + titleLine + "\n\nOpen this exact episode directly in MaseNet.";
-        try {
-          await api("sendMessage", {
-            chat_id: mainChannel, text: mainText,
-            reply_markup: { inline_keyboard: [[{ text: "▶️ Watch Episode " + episode + " in MaseNet", url: episodeMiniAppLink }, { text: "📢 Channel Post", url: channelPostUrl }]] }
-          });
-        } catch (mainError) {
-          console.error("Main MaseMediaTv episode announcement failed:", mainError instanceof Error ? mainError.message : String(mainError));
+        const mainText = "🔔 NEW EPISODE OUT!\\n\\n" + titleLine + "\\n\\nOpen the channel post for the episode update.";
+        for (const mainChannel of mainChannels) {
+          try {
+            await api("sendMessage", {
+              chat_id: mainChannel, text: mainText,
+              reply_markup: { inline_keyboard: [[{ text: "📢 Channel Post", url: channelPostUrl }]] }
+            });
+          } catch (mainError) {
+            console.error("Main channel episode announcement failed for " + mainChannel + ":", mainError instanceof Error ? mainError.message : String(mainError));
+          }
         }
         stats.delivered++;
       } catch (error) {
