@@ -1230,12 +1230,16 @@ function BroadcastManager({broadcasts,setBroadcasts,setError,setSuccess,error,su
 
 // Four independently configurable Telegram launch posts; keep button fields inside each post object.
 function LaunchCampaignManager({setError,setSuccess}:{setError:(x:string)=>void;setSuccess:(x:string)=>void}){
- const [posts,setPosts]=useState([
+ const [posts,setPosts]=useState(()=>{
+  try{const saved=JSON.parse(localStorage.getItem('masenet-launch-posts-v1')||'null');if(Array.isArray(saved)&&saved.length===4&&saved.every(post=>post&&typeof post.mediaUrl==='string'))return saved;}catch{}
+  return [
   {title:'🚀 MaseNet Mini App Is Fully Ready!',caption:'Our Mini App is ready to use inside Telegram. Explore movies, dramas, Chinese dramas, K-dramas, mini-series and anime. Open MaseNet from the official bot and follow the verification steps if prompted.',mediaUrl:'',buttonEnabled:true,buttonLabel:'🚀 Open MaseNet',buttonUrl:''},
   {title:'🤖 Meet Your MaseNet AI Assistants',caption:'Get help inside the Mini App and through our Telegram bot. Ask about finding titles, using features, downloads, playback, subtitles and common issues. If a problem cannot be resolved, request owner support.',mediaUrl:'',buttonEnabled:true,buttonLabel:'🚀 Open MaseNet',buttonUrl:''},
   {title:'🔎 How Telegram Search Works',caption:'Open our Telegram bot and send the movie or drama title you want to find. Review matching results and select the correct title. If it is missing, submit the exact title as a request for review.',mediaUrl:'',buttonEnabled:true,buttonLabel:'🚀 Open MaseNet',buttonUrl:''},
   {title:'🛠️ 24/7 Download & Playback Support',caption:'If a downloaded file will not open or play, tell the assistant your device, file type and any error shown. Follow its troubleshooting steps. If it cannot solve the issue, ask for escalation to the Mase Media TV owner.',mediaUrl:'',buttonEnabled:true,buttonLabel:'🚀 Open MaseNet',buttonUrl:''},
- ]);
+ ];
+ });
+ useEffect(()=>{try{localStorage.setItem('masenet-launch-posts-v1',JSON.stringify(posts))}catch{}},[posts]);
  const [uploading,setUploading]=useState<number|null>(null),[publishing,setPublishing]=useState(false),[report,setReport]=useState('');
  const update=(index:number,key:'title'|'caption'|'mediaUrl'|'buttonLabel'|'buttonUrl'|'buttonEnabled',value:string|boolean)=>setPosts(current=>current.map((post,i)=>i===index?{...post,[key]:value}:post));
  const upload=async(index:number,file:File|null)=>{
@@ -1243,7 +1247,7 @@ function LaunchCampaignManager({setError,setSuccess}:{setError:(x:string)=>void;
   if(!['image/jpeg','image/png','image/webp'].includes(file.type)){setError('Choose a JPG, PNG or WebP poster for post '+(index+1)+'.');return}
   if(file.size>10*1024*1024){setError('Each launch poster must be 10MB or smaller.');return}
   setUploading(index);setError('');setReport('');
-  try{const data=new FormData();data.append('file',file);data.append('filename',file.name);data.append('folder','broadcasts/masenet-launch');data.append('contentType',file.type);const result=await api.post('/api/media/upload',data);if(!result.data?.url)throw new Error(result.data?.error||'Poster upload failed.');update(index,'mediaUrl',String(result.data.url));setSuccess('Poster '+(index+1)+' uploaded.');}
+  try{const data=new FormData();data.append('file',file);data.append('filename',file.name);data.append('folder','broadcasts');data.append('contentType',file.type);const result=await api.post('/api/media/upload',data);if(!result.data?.url)throw new Error(result.data?.error||'Poster upload failed.');update(index,'mediaUrl',String(result.data.url));setSuccess('Poster '+(index+1)+' uploaded.');}
   catch(error){setError(error instanceof Error?error.message:'Poster upload failed.')}
   finally{setUploading(null)}
  };
