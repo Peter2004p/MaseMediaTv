@@ -99,24 +99,34 @@ export async function sendTelegramTitleNotifications(
         .bind(String(title.id || title.name || "unknown"), season, episode).run();
       if (!Number(claimed.meta?.changes || 0)) continue;
       try {
-        const individualText = "🍿 NEW EPISODE OUT!\n\n" + titleLine + "\n\n▶️ Watch in MaseNet: " + episodeMiniAppLink;
+        const downloadGuide = "⬇️ HOW TO DOWNLOAD YOUR EPISODE\\n\\n" +
+          "1. Tap the Download in MaseNet button below.\\n" +
+          "2. Wait a moment for the episode page to load.\\n" +
+          "3. Follow the instructions shown on the page.\\n" +
+          "4. Tap Get Episode.\\n" +
+          "5. Choose your preferred quality: 480p, 720p, 1080p or 4K (when available).\\n" +
+          "6. Tap Continue to Download.\\n" +
+          "7. Your download will be sent to your MaseNet Telegram bot chat.\\n\\n" +
+          "If it takes a little while, please wait for the bot to finish preparing your download.";
+        const individualText = "🍿 NEW EPISODE OUT!\\n\\n" + titleLine + "\\n\\n" + downloadGuide;
         let individualMessage: { message_id?: number; chat?: { username?: string } } = {};
-        if (/^https:\/\//i.test(poster)) {
+        const downloadButton = { inline_keyboard: [[{ text: "⬇️ Download in MaseNet", url: episodeMiniAppLink }]] };
+        if (/^https:\\/\\//i.test(poster)) {
           try {
             individualMessage = await api("sendPhoto", {
               chat_id: individualChatId, photo: poster, caption: individualText.slice(0, 1024),
-              reply_markup: { inline_keyboard: [[{ text: "▶️ Watch in MaseNet", url: episodeMiniAppLink }]] }
+              reply_markup: downloadButton
             });
           } catch {
             individualMessage = await api("sendMessage", {
               chat_id: individualChatId, text: individualText,
-              reply_markup: { inline_keyboard: [[{ text: "▶️ Watch in MaseNet", url: episodeMiniAppLink }]] }
+              reply_markup: downloadButton
             });
           }
         } else {
           individualMessage = await api("sendMessage", {
             chat_id: individualChatId, text: individualText,
-            reply_markup: { inline_keyboard: [[{ text: "▶️ Watch in MaseNet", url: episodeMiniAppLink }]] }
+            reply_markup: downloadButton
           });
         }
         const channelUsername = String(individualChat.username || channelInput.replace(/^@/, ""));
@@ -128,36 +138,24 @@ export async function sendTelegramTitleNotifications(
             : "https://t.me/" + channelUsername;
         await env.DB.prepare("INSERT OR REPLACE INTO telegram_episode_channel_entries (title_id,season,episode,channel_id,channel_username,message_id) VALUES (?,?,?,?,?,?)")
           .bind(String(title.id || title.name || "unknown"), season, episode, individualChatId, channelUsername, messageId).run();
-        const episodeEntries = await env.DB.prepare("SELECT season,episode,channel_username,message_id FROM telegram_episode_channel_entries WHERE title_id=? ORDER BY season ASC,episode ASC LIMIT 100")
-          .bind(String(title.id || title.name || "unknown"))
-          .all<{ season: number; episode: number; channel_username: string; message_id: number }>();
-        const escapeHtml = (value: unknown) => String(value ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\"/g,"&quot;");
-        const groupedEpisodes = new Map<number, string[]>();
-        for (const entry of episodeEntries.results || []) {
-          const entrySeason = Number(entry.season) || 1;
-          const entryEpisode = Number(entry.episode) || 1;
-          const link = episodeMiniAppUrl(entrySeason, entryEpisode);
-          const label = "<a href=\"" + link + "\">Episode " + entryEpisode + "</a>";
-          const list = groupedEpisodes.get(entrySeason) || [];
-          list.push(label);
-          groupedEpisodes.set(entrySeason, list);
-        }
-        const indexText = "📚 <b>" + escapeHtml(titleName) + " — EPISODE GUIDE</b>\n\n" +
-          [...groupedEpisodes.entries()].sort((x,y)=>x[0]-y[0]).map(([s,items]) => "<b>Season " + s + "</b>\n" + items.join("  ·  ")).join("\n\n") +
-          "\n\nTap any episode to open its own page in MaseNet.";
+        const indexText = "⬇️ <b>HOW TO DOWNLOAD YOUR EPISODES</b>\\n\\n" +
+          "1. Tap the <b>Download in MaseNet</b> button under the episode announcement.\\n" +
+          "2. Wait a moment for the episode page to load.\\n" +
+          "3. Follow the instructions shown on the page.\\n" +
+          "4. Tap <b>Get Episode</b>.\\n" +
+          "5. Choose your preferred quality: <b>480p, 720p, 1080p or 4K</b> (when available).\\n" +
+          "6. Tap <b>Continue to Download</b>.\\n" +
+          "7. The episode file will be sent to your MaseNet Telegram bot chat.\\n\\n" +
+          "Please wait while your download is being prepared.";
         const indexRow = await env.DB.prepare("SELECT message_id FROM telegram_episode_channel_index WHERE title_id=?").bind(String(title.id || title.name || "unknown")).first<{ message_id: number }>();
         if (indexRow?.message_id) {
           try {
-            await api("editMessageText", { chat_id: individualChatId, message_id: indexRow.message_id, text: indexText.slice(0, 4000), parse_mode: "HTML", disable_web_page_preview: true });
-          } catch {
-            const indexMessage = await api("sendMessage", { chat_id: individualChatId, text: indexText.slice(0, 4000), parse_mode: "HTML", disable_web_page_preview: true });
-            if (indexMessage.message_id) {
-              await env.DB.prepare("INSERT OR REPLACE INTO telegram_episode_channel_index (title_id,channel_id,message_id) VALUES (?,?,?)").bind(String(title.id || title.name || "unknown"), individualChatId, Number(indexMessage.message_id)).run();
-              await api("pinChatMessage", { chat_id: individualChatId, message_id: Number(indexMessage.message_id), disable_notification: true }).catch(() => ({}));
-            }
+            await api("editMessageText", { chat_id: individualChatId, message_id: indexRow.message_id, text: indexText, parse_mode: "HTML", disable_web_page_preview: true });
+          } catch (guideError) {
+            console.error("Could not update the pinned episode download guide:", guideError instanceof Error ? guideError.message : String(guideError));
           }
         } else {
-          const indexMessage = await api("sendMessage", { chat_id: individualChatId, text: indexText.slice(0, 4000), parse_mode: "HTML", disable_web_page_preview: true });
+          const indexMessage = await api("sendMessage", { chat_id: individualChatId, text: indexText, parse_mode: "HTML", disable_web_page_preview: true });
           if (indexMessage.message_id) {
             await env.DB.prepare("INSERT OR REPLACE INTO telegram_episode_channel_index (title_id,channel_id,message_id) VALUES (?,?,?)").bind(String(title.id || title.name || "unknown"), individualChatId, Number(indexMessage.message_id)).run();
             await api("pinChatMessage", { chat_id: individualChatId, message_id: Number(indexMessage.message_id), disable_notification: true }).catch(() => ({}));
