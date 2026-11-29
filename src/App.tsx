@@ -1239,7 +1239,24 @@ function LaunchCampaignManager({setError,setSuccess}:{setError:(x:string)=>void;
   {title:'🛠️ 24/7 Download & Playback Support',caption:'If a downloaded file will not open or play, tell the assistant your device, file type and any error shown. Follow its troubleshooting steps. If it cannot solve the issue, ask for escalation to the Mase Media TV owner.',mediaUrl:'',buttonEnabled:true,buttonLabel:'🚀 Open MaseNet',buttonUrl:''},
  ];
  });
+ const [draftLoaded,setDraftLoaded]=useState(false);
+ useEffect(()=>{
+  let alive=true;
+  api.get('/api/telegram/launch-draft').then(result=>{
+   const saved=result.data?.posts;
+   if(alive&&Array.isArray(saved)&&saved.length===4&&saved.every((post:any)=>post&&typeof post.mediaUrl==='string')){
+    setPosts(saved);
+    try{localStorage.setItem('masenet-launch-posts-v1',JSON.stringify(saved))}catch{}
+   }
+  }).catch(error=>{console.warn('Could not load the shared MaseNet launch draft:',error)}).finally(()=>{if(alive)setDraftLoaded(true)});
+  return()=>{alive=false};
+ },[]);
  useEffect(()=>{try{localStorage.setItem('masenet-launch-posts-v1',JSON.stringify(posts))}catch{}},[posts]);
+ useEffect(()=>{
+  if(!draftLoaded)return;
+  const timer=window.setTimeout(()=>{api.post('/api/telegram/launch-draft',{posts}).catch(error=>console.warn('Could not save the shared MaseNet launch draft:',error))},350);
+  return()=>window.clearTimeout(timer);
+ },[posts,draftLoaded]);
  const [uploading,setUploading]=useState<number|null>(null),[publishing,setPublishing]=useState(false),[report,setReport]=useState('');
  const update=(index:number,key:'title'|'caption'|'mediaUrl'|'buttonLabel'|'buttonUrl'|'buttonEnabled',value:string|boolean)=>setPosts(current=>current.map((post,i)=>i===index?{...post,[key]:value}:post));
  const upload=async(index:number,file:File|null)=>{
