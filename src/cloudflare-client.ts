@@ -9,17 +9,39 @@ async function request<T=any>(method:string,path:string,body?:unknown,params?:Re
   if(params) for(const [k,v] of Object.entries(params)) url.searchParams.set(k,v);
   const headers:Record<string,string>={};
   // Preserve multipart bodies so browser fetch can add the required boundary.
-  // JSON.stringify(FormData) produces {}, which made poster uploads arrive as
-  // empty JSON and triggered the legacy "filename and base64" validation.
   const isFormData=typeof FormData!=="undefined"&&body instanceof FormData;
   if(body!==undefined&&!isFormData)headers["Content-Type"]="application/json";
   const profileId=url.searchParams.get("profileId")||(body&&typeof body==="object"&&"profileId" in body?String((body as any).profileId||""):"");
   if(profileId){try{const unlock=sessionStorage.getItem("masenet-profile-unlock-"+profileId);if(unlock)headers["X-MaseNet-Profile-Unlock"]=unlock}catch{}}
-  const response=await fetch(url.toString(),{method,credentials:"include",headers,body:body===undefined?undefined:isFormData?body as FormData:JSON.stringify(body)});
-  const text=await response.text();
-  let data:any={}; try{data=text?JSON.parse(text):{}}catch{data={message:text}}
-  if(!response.ok){if(response.status===423&&profileId){try{sessionStorage.removeItem("masenet-profile-unlock-"+profileId)}catch{}}throw new Error(data?.error||data?.message||`Request failed (${response.status})`);}
-  return {data};
+  const attempts=method==="GET"?2:1;
+  for(let attempt=0;attempt<attempts;attempt++){
+    const controller=new AbortController();
+    const timeout=window.setTimeout(()=>controller.abort(),18000);
+    try{
+      const response=await fetch(url.toString(),{method,credentials:"include",headers,signal:controller.signal,cache:method==="GET"?"default":"no-store",body:body===undefined?undefined:isFormData?body as FormData:JSON.stringify(body)});
+      const text=await response.text();
+      let data:any={};try{data=text?JSON.parse(text):{}}catch{data={message:text}}
+      if(!response.ok){
+        if(response.status===423&&profileId){try{sessionStorage.removeItem("masenet-profile-unlock-"+profileId)}catch{}}
+        const failure=new Error(data?.error||data?.message||`Request failed (${response.status})`);
+        if(method==="GET"&&attempt+1<attempts&&[408,429,500,502,503,504].includes(response.status)){
+          await new Promise(resolve=>window.setTimeout(resolve,500));
+          continue;
+        }
+        throw failure;
+      }
+      return {data};
+    }catch(error){
+      const aborted=error instanceof Error&&error.name==="AbortError";
+      const networkFailure=error instanceof TypeError||aborted;
+      if(method==="GET"&&networkFailure&&attempt+1<attempts){
+        await new Promise(resolve=>window.setTimeout(resolve,500));
+        continue;
+      }
+      throw error instanceof Error?error:new Error("MaseNet could not complete the request. Check your connection and retry.");
+    }finally{window.clearTimeout(timeout);}
+  }
+  throw new Error("MaseNet could not load this information. Please retry.");
 }
 export const api={
  get:<T=any>(path:string,params?:Record<string,string>)=>request<T>("GET",path,undefined,params),
