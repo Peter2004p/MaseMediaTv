@@ -676,7 +676,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         } else if (delivery === "invalid") {
           await sendMessage(env, chatId, "This download link is invalid, expired, or has already been used. Please return to MaseNet and request a fresh download link.");
         } else {
-          await sendMessage(env, chatId, "I couldn't deliver this file right now. Please request a fresh download link from MaseNet or try again later.");
+          const retryMarkup = { inline_keyboard: [[{ text: "🔄 Retry this download", url: "https://t.me/MaseTv_Bot?start=dl_" + startPayload.slice(3) }]] };
+          await sendMessage(env, chatId, "I couldn't deliver this file just now. Your download link has been kept available so you can retry. If it still fails, return to MaseNet and request a fresh link.", retryMarkup);
         }
         return json({ ok: true, vaultDelivery: delivery });
       }
