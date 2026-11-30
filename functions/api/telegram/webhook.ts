@@ -110,17 +110,30 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
   if (!/^[a-f0-9]{48}$/.test(token)) return "invalid";
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   const tokenHash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  // Claim atomically, but do not consume the token until Telegram confirms delivery.
+  // A processing claim older than two minutes can be recovered after a Worker timeout.
+  const claimMarker = "processing:" + Math.floor(Date.now() / 1000);
   const claim = await env.DB.prepare(`
     UPDATE telegram_media_delivery_tokens
-    SET used_at=datetime('now')
-    WHERE token_hash=? AND used_at IS NULL AND expires_at>datetime('now')
+    SET used_at=?
+    WHERE token_hash=? AND expires_at>datetime('now')
+      AND (used_at IS NULL OR (
+        substr(used_at,1,11)='processing:' AND
+        CAST(substr(used_at,12) AS INTEGER) < unixepoch()-120
+      ))
       AND media_asset_id IN (
         SELECT id FROM telegram_media_assets
         WHERE status='published' AND rights_confirmed=1
       )
     RETURNING media_asset_id
-  `).bind(tokenHash).first<{media_asset_id:string}>();
+  `).bind(claimMarker, tokenHash).first<{media_asset_id:string}>();
   if (!claim?.media_asset_id) return "invalid";
+  const releaseClaim = async () => {
+    await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=NULL WHERE token_hash=? AND used_at=?")
+      .bind(tokenHash, claimMarker).run().catch((error) => {
+        console.error("MaseNet download claim recovery failed", error instanceof Error ? error.message : "unknown error");
+      });
+  };
   const asset = await env.DB.prepare(
     `SELECT a.vault_chat_id,a.vault_message_id,a.title,a.media_kind,a.season,a.episode,a.quality,a.file_name,
       COALESCE(t.name,a.title) AS catalog_title
@@ -131,8 +144,10 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
     vault_chat_id:string;vault_message_id:number;title:string;media_kind:string;
     season:number;episode:number;quality:string;file_name:string;catalog_title:string
   }>();
-  if (!asset?.vault_chat_id || !asset.vault_message_id) return "failed";
-  // Show the clean catalogue title; episode and quality are displayed on their own lines.
+  if (!asset?.vault_chat_id || !asset.vault_message_id) {
+    await releaseClaim();
+    return "failed";
+  }
   const fileName = String(asset.catalog_title || asset.title || "MaseNet media").trim();
   const episodeLine = asset.media_kind === "drama" && Number(asset.episode) > 0
     ? `Episode ${Number(asset.episode)}${Number(asset.season) > 1 ? ` • Season ${Number(asset.season)}` : ""}`
@@ -150,8 +165,11 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
     await env.DB.prepare(
       "INSERT INTO telegram_media_delivery_logs(media_asset_id,chat_id) VALUES (?,?)"
     ).bind(claim.media_asset_id, chatId).run();
+    await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at=?")
+      .bind(tokenHash, claimMarker).run();
     return "delivered";
   } catch (error) {
+    await releaseClaim();
     console.error("MaseNet vault delivery failed", error instanceof Error ? error.message : "unknown error");
     return "failed";
   }
