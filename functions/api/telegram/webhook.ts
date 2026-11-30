@@ -162,17 +162,23 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
       message_id: asset.vault_message_id,
       caption
     });
-    await env.DB.prepare(
-      "INSERT INTO telegram_media_delivery_logs(media_asset_id,chat_id) VALUES (?,?)"
-    ).bind(claim.media_asset_id, chatId).run();
-    await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at=?")
-      .bind(tokenHash, claimMarker).run();
-    return "delivered";
   } catch (error) {
     await releaseClaim();
     console.error("MaseNet vault delivery failed", error instanceof Error ? error.message : "unknown error");
     return "failed";
   }
+  // Telegram has accepted the copy. Consume the token before writing optional analytics,
+  // so an analytics failure can never make a successful delivery repeatable.
+  await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at=?")
+    .bind(tokenHash, claimMarker).run().catch((error) => {
+      console.error("MaseNet delivered-token finalization failed", error instanceof Error ? error.message : "unknown error");
+    });
+  await env.DB.prepare(
+    "INSERT INTO telegram_media_delivery_logs(media_asset_id,chat_id) VALUES (?,?)"
+  ).bind(claim.media_asset_id, chatId).run().catch((error) => {
+    console.error("MaseNet delivery analytics write failed", error instanceof Error ? error.message : "unknown error");
+  });
+  return "delivered";
 }
 
 async function reserveTelegramAIRequest(env: Env, chatId: string, limit = 10): Promise<boolean> {
