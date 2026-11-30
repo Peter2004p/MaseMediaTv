@@ -1,9 +1,7 @@
 import EpisodeDetail from './EpisodeDetail';
 import MaseGlassSidebar from './MaseGlassSidebar';
 import OnboardingTour from './OnboardingTour';
-import './telegram-verification.css';
 import './assistant-liquid-glass.css';
-import './welcome.css';
 import './homepage-catalog-refinement.css';
 import './settings-performance.css';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -128,6 +126,8 @@ export default function App(){
  const telegramHashParams=new URLSearchParams(window.location.hash.replace(/^#/,''));
  const telegramQueryParams=new URLSearchParams(window.location.search);
  const inTelegramMiniApp=Boolean(telegramWebApp?.initData || (telegramWebApp?.platform && telegramWebApp.platform!=='unknown') || telegramHashParams.has('tgWebAppData') || telegramQueryParams.has('tgWebAppData'));
+ useEffect(()=>{if(welcomeOpen)void import('./welcome.css')},[welcomeOpen]);
+ useEffect(()=>{if(inTelegramMiniApp)void import('./telegram-verification.css')},[inTelegramMiniApp]);
  useEffect(()=>{let alive=true;let accessReady=false;let timer:number|undefined;if(!inTelegramMiniApp)return;telegramWebApp?.ready?.();telegramWebApp?.expand?.();if(welcomeOpen)return;if(!telegramWebApp?.initData){setTelegramGate(null);setAuthError('Telegram could not provide a secure Mini App session. Close this window and reopen MaseNet using the Telegram bot button.');return}const initData=telegramWebApp.initData;const refreshMembership=async()=>{if(!alive||!accessReady||document.visibilityState==='hidden')return;try{const status=await api.post('/api/telegram/access-status',{initData});if(!alive||!status.data?.ok)return;if(!status.data?.accessGranted){accessReady=false;setViewer(null);setAuthError('');setTelegramGate({membership:status.data?.membership||{},membershipCheckErrors:status.data?.membershipCheckErrors||{},error:'Your access is paused because you are no longer a member of both official Telegram channels. Rejoin the missing channel(s) to continue.'})}}catch{/* A temporary network failure does not revoke a confirmed membership. */}};api.post('/api/telegram/enter',{initData}).then(r=>{if(!alive)return;if(r.data?.accessGranted&&r.data?.user){accessReady=true;setViewer({...r.data.user,provider:'telegram'});setTelegramGate(null);setAuthError('');timer=window.setInterval(()=>{void refreshMembership()},20000);document.addEventListener('visibilitychange',refreshMembership)}else if(r.data?.accessGranted){setTelegramGate(null);setAuthError(r.data?.error||'Your MaseNet access is approved, but Telegram sign-in could not be completed. Tap Continue with Telegram to retry.')}else{setTelegramGate({membership:r.data?.membership||{},membershipCheckErrors:r.data?.membershipCheckErrors||{},error:r.data?.error||'Complete the access steps below to enter MaseNet.'})}}).catch((e:any)=>{if(!alive)return;const data=e?.response?.data;setTelegramGate(null);setAuthError(data?.error||'Telegram sign-in could not be completed. Reopen MaseNet in Telegram and retry.');console.error('MaseNet Telegram entry failed:',data?.error||e?.message||e)});return()=>{alive=false;if(timer!==undefined)window.clearInterval(timer);document.removeEventListener('visibilitychange',refreshMembership)}},[inTelegramMiniApp,telegramWebApp?.initData,welcomeOpen]);
  const finishWelcome=()=>{try{localStorage.setItem('masenet-liquid-onboarding-seen-v1','true')}catch{}setWelcomeOpen(false);go(route.startsWith('#/episode/')||route.startsWith('#/title/')?route:'#/home')};
  const [query,setQuery]=useState('');
@@ -198,7 +198,35 @@ export default function App(){
 
  const telegramAlertsUrl=telegramStatus.username?`https://t.me/${telegramStatus.username}?start=alerts_on`:'';
 
- useEffect(()=>{const tg=(window as unknown as {Telegram?:{WebApp?:{initData?:string;ready?:()=>void;expand?:()=>void;setHeaderColor?: (c:string)=>void}}}).Telegram?.WebApp;if(tg?.initData){tg.ready?.();tg.expand?.();tg.setHeaderColor?.('#070910')}const f=()=>setRoute(window.location.hash||'#/home');window.addEventListener('hashchange',f);api.get('/api/titles').then(r=>{if(Array.isArray(r.data?.titles)){setTitles(groupLegacyTitles(r.data.titles));setCatalogError('')}else throw new Error('The catalog API returned an invalid response.')}).catch((error)=>{console.error('MaseNet catalog failed to load:',error);setCatalogError('The library could not be refreshed. Check your connection and try again.');setTitles([])}).finally(()=>setTitlesLoaded(true));api.get('/api/broadcasts').then(r=>setBroadcasts(Array.isArray(r.data?.posts)?r.data.posts:[])).catch(()=>{});api.get('/api/homepage-settings').then(r=>{if(Array.isArray(r.data?.rows))setHomepageRows(r.data.rows.filter((x:unknown):x is string=>typeof x==='string'))}).catch(()=>{});api.get('/api/hero-settings').then(r=>{if(r.data?.settings&&typeof r.data.settings==='object')setHeroSettings({...DEFAULT_HERO_SETTINGS,...r.data.settings})}).catch(()=>{});const refreshTelegram=()=>api.get('/api/telegram/status').then(r=>setTelegramStatus(r.data||{configured:false})).catch(()=>{});refreshTelegram();const telegramTimer=window.setInterval(refreshTelegram,inTelegramMiniApp?90000:60000);const catalogTimer=window.setInterval(()=>{api.get('/api/titles').then(r=>{if(Array.isArray(r.data?.titles))setTitles(groupLegacyTitles(r.data.titles))}).catch(()=>{})},90000);return()=>{window.removeEventListener('hashchange',f);window.clearInterval(telegramTimer);window.clearInterval(catalogTimer)}},[]);
+ useEffect(()=>{
+  const tg=(window as unknown as {Telegram?:{WebApp?:{initData?:string;ready?:()=>void;expand?:()=>void;setHeaderColor?:(c:string)=>void}}}).Telegram?.WebApp;
+  if(tg?.initData){tg.ready?.();tg.expand?.();tg.setHeaderColor?.('#070910')}
+  const onHashChange=()=>setRoute(window.location.hash||'#/home');
+  window.addEventListener('hashchange',onHashChange);
+  const refreshCatalog=()=>api.get('/api/titles').then(r=>{
+   if(Array.isArray(r.data?.titles)){setTitles(groupLegacyTitles(r.data.titles));setCatalogError('')}
+   else throw new Error('The catalog API returned an invalid response.')
+  }).catch(error=>{
+   console.error('MaseNet catalog failed to load:',error);
+   setCatalogError('The library could not be refreshed. Check your connection and try again.');
+  }).finally(()=>setTitlesLoaded(true));
+  // The catalogue is the only request required for the first screen.
+  void refreshCatalog();
+  // Load secondary widgets after the first screen has had time to render.
+  const optionalTimer=window.setTimeout(()=>{
+   api.get('/api/broadcasts').then(r=>setBroadcasts(Array.isArray(r.data?.posts)?r.data.posts:[])).catch(()=>{});
+   api.get('/api/homepage-settings').then(r=>{if(Array.isArray(r.data?.rows))setHomepageRows(r.data.rows.filter((x:unknown):x is string=>typeof x==='string'))}).catch(()=>{});
+   api.get('/api/hero-settings').then(r=>{if(r.data?.settings&&typeof r.data.settings==='object')setHeroSettings({...DEFAULT_HERO_SETTINGS,...r.data.settings})}).catch(()=>{});
+   api.get('/api/telegram/status').then(r=>setTelegramStatus(r.data||{configured:false})).catch(()=>{});
+  },900);
+  // Refresh the catalogue occasionally, not every 90 seconds on low-data connections.
+  const catalogTimer=window.setInterval(()=>{void refreshCatalog()},180000);
+  return()=>{
+   window.removeEventListener('hashchange',onHashChange);
+   window.clearTimeout(optionalTimer);
+   window.clearInterval(catalogTimer);
+  };
+ },[]);
  useEffect(()=>{const tg=(window as unknown as {Telegram?:{WebApp?:{initData?:string;BackButton?:{show?:()=>void;hide?:()=>void;onClick?:(callback:()=>void)=>void;offClick?:(callback:()=>void)=>void}}}}).Telegram?.WebApp;if(!inTelegramMiniApp||!tg?.BackButton)return;const back=tg.BackButton;const onBack=()=>{if(route!=='#/home')go('#/home');else back.hide?.()};if(route==='#/home')back.hide?.();else back.show?.();back.onClick?.(onBack);return()=>back.offClick?.(onBack)},[route,inTelegramMiniApp]);
  useEffect(()=>{try{localStorage.setItem('masetv-my-list',JSON.stringify(saved));localStorage.setItem('masetv-progress',JSON.stringify(progress));localStorage.setItem('masetv-positions',JSON.stringify(positions));localStorage.setItem('masetv-last-episodes',JSON.stringify(lastEpisodes));localStorage.setItem('masetv-completed',JSON.stringify(completed));localStorage.setItem('masenet-notifications-read-v1',JSON.stringify(readNotificationIds))}catch{}},[saved,progress,positions,lastEpisodes,completed,readNotificationIds]);
  useEffect(()=>{if(!viewer?.userId||profilesReadyUser!==viewer.userId||!activeProfileId){librarySyncUser.current='';setLibrarySyncReadyUser('');setLibrarySyncStatus('');return}const syncKey=viewer.userId+':'+activeProfileId;if(librarySyncUser.current===syncKey)return;librarySyncUser.current=syncKey;setLibrarySyncReadyUser('');let alive=true;const sync=async()=>{try{const response=await api.get('/api/user-library?profileId='+encodeURIComponent(activeProfileId));if(!alive)return;const remote=response.data?.state||{};const mergedSaved=[...new Set([...(Array.isArray(remote.watchlist)?remote.watchlist:[]),...saved])].slice(0,500);const mergedRead=[...new Set([...(Array.isArray(remote.readNotifications)?remote.readNotifications:[]),...readNotificationIds])].slice(0,250);const mergedProgress={...(remote.progress&&typeof remote.progress==='object'?remote.progress:{}),...progress};const mergedPositions={...(remote.positions&&typeof remote.positions==='object'?remote.positions:{}),...positions};const mergedLastEpisodes={...(remote.lastEpisodes&&typeof remote.lastEpisodes==='object'?remote.lastEpisodes:{}),...lastEpisodes};const mergedCompleted={...(remote.completed&&typeof remote.completed==='object'?remote.completed:{}),...completed};setSaved(mergedSaved);setReadNotificationIds(mergedRead);setProgress(mergedProgress);setPositions(mergedPositions);setLastEpisodes(mergedLastEpisodes);setCompleted(mergedCompleted);await api.post('/api/user-library',{profileId:activeProfileId,watchlist:mergedSaved,readNotifications:mergedRead,progress:mergedProgress,positions:mergedPositions,lastEpisodes:mergedLastEpisodes,completed:mergedCompleted});if(alive){setLibrarySyncReadyUser(syncKey);setLibrarySyncStatus('Your watchlist and progress are syncing across devices.')}}catch{if(alive){librarySyncUser.current='';setLibrarySyncStatus('Saved on this device. Cloud sync needs a retry.')}}};void sync();return()=>{alive=false}},[viewer?.userId,profilesReadyUser,activeProfileId,librarySyncRetry]);
