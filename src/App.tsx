@@ -834,13 +834,17 @@ function youtubeVideoId(raw:string):string{
  }catch{return ''}
 }
 function TrailerPreview({url}:{url:string}){
- const safe=/^https?:\/\//i.test(url.trim())?url.trim():'';
+ const safe=/^https?:\\/\\//i.test(url.trim())?url.trim():'';
  const youtubeId=youtubeVideoId(safe);
  if(!youtubeId)return null;
  const youtubeUrl='https://www.youtube.com/watch?v='+encodeURIComponent(youtubeId);
+ const embedUrl='https://www.youtube-nocookie.com/embed/'+encodeURIComponent(youtubeId)+'?playsinline=1&rel=0';
  return <section className="youtubeTrailerLinkSection" aria-label="YouTube trailer">
-  <div className="youtubeTrailerHeading"><div><small>OFFICIAL TRAILER</small><h3>Watch trailer on YouTube</h3></div></div>
-  <a className="primary" href={youtubeUrl} target="_blank" rel="noopener noreferrer"><Youtube size={17}/> Open trailer on YouTube</a>
+  <div className="youtubeTrailerHeading"><div><small>OFFICIAL TRAILER</small><h3>Watch trailer</h3></div></div>
+  <div style={{position:'relative',width:'100%',aspectRatio:'16 / 9',overflow:'hidden',borderRadius:16,background:'#080a0f',border:'1px solid var(--line,rgba(255,255,255,.12))'}}>
+   <iframe title="Official YouTube trailer" src={embedUrl} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowFullScreen style={{position:'absolute',inset:0,width:'100%',height:'100%',border:0}}/>
+  </div>
+  <a className="primary" href={youtubeUrl} target="_blank" rel="noopener noreferrer"><Youtube size={17}/> Open in YouTube</a>
  </section>;
 }
 function PremiereAdminPanel({titles,onUploadMedia}:{titles:Title[];onUploadMedia:(file:File,folder?:string)=>Promise<{url:string;path:string;contentType:string}>}){
