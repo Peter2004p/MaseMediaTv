@@ -315,7 +315,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const message = update.message;
   const incoming = String(message?.text || message?.caption || "").trim();
   const chatId = String(message?.chat?.id || "");
-  const downloadStart = incoming.match(/^\/start(?:@\\w+)?\\s+dl_([a-f0-9]{48})$/i);
+  const downloadStart = incoming.match(/^\/start(?:@\w+)?\s+dl_([a-f0-9]{48})$/i);
   if (message?.chat?.type === "private" && chatId && downloadStart) {
     const delivery = await deliverVaultDownload(env, chatId, downloadStart[1]);
     const reply = delivery === "delivered"
