@@ -7,7 +7,7 @@ import './settings-performance.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, auth, image } from './cloudflare-client';
 import { ProfileManager } from './AccountFeatures';
-import { House, Clapperboard, Search, UserRound, SlidersHorizontal, Play, Download, Plus, X, Send, ShieldCheck, Check, ArrowLeft, Upload, Link2, Bot, Trash2, ChevronRight, Pause, Volume2, VolumeX, Maximize, PictureInPicture2, Subtitles, RotateCcw, RotateCw, ImagePlus, LogOut, Save, Eye, EyeOff, Film, LayoutDashboard, Paperclip, Palette, Mic, Copy, ExternalLink, RefreshCw, Youtube, Facebook, Music2, Share2, MessageCircle, Sparkles, Bell, Bookmark, CheckCheck, Database, Menu } from 'lucide-react';
+import { House, Search, UserRound, SlidersHorizontal, Play, Download, Plus, X, Send, ShieldCheck, Check, ArrowLeft, Upload, Link2, Bot, Trash2, ChevronRight, Volume2, VolumeX, ImagePlus, LogOut, Save, Eye, EyeOff, Film, LayoutDashboard, Paperclip, Palette, Mic, Copy, ExternalLink, RefreshCw, Youtube, Facebook, Music2, Share2, MessageCircle, Sparkles, Bell, Bookmark, CheckCheck, Database, Menu } from 'lucide-react';
 
 type Quality = '480p'|'576p'|'720p'|'1080p'|'1440p'|'2160p';
 type StreamVariant = { quality:Quality; streamUrl:string; streamPath?:string; mimeType?:string; downloadUrl?:string; downloadPath?:string; subtitleTracks?:{label:string;url:string;path?:string;lang?:string;mimeType?:string}[] };
