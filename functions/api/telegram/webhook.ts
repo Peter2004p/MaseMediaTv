@@ -5,6 +5,8 @@ interface Env {
   DB: D1Database;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
+  MASE_STREAM_BOT_TOKEN?: string;
+  MASE_STREAM_BOT_WEBHOOK_SECRET?: string;
   TELEGRAM_WEBAPP_URL?: string;
   TELEGRAM_MINI_APP_URL?: string;
   ADMIN_TELEGRAM_CHAT_ID?: string;
@@ -17,6 +19,8 @@ interface Env {
   AI?: { run(model:string,input:{messages:Array<{role:"system"|"user"|"assistant";content:string}>;max_tokens?:number;chat_template_kwargs?:{enable_thinking?:boolean}}):Promise<unknown> };
 }
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+const telegramBotToken = (env: Env) => String(env.TELEGRAM_BOT_TOKEN || env.MASE_STREAM_BOT_TOKEN || "").trim();
+const telegramWebhookSecret = (env: Env) => String(env.TELEGRAM_WEBHOOK_SECRET || env.MASE_STREAM_BOT_WEBHOOK_SECRET || "").trim();
 function isEndedMetadata(metadata: Record<string, unknown>): boolean {
   const status = String(metadata.status || metadata.releaseStatus || metadata.availabilityStatus || "").trim().toLowerCase();
   return metadata.ended === true || metadata.isEnded === true || metadata.completed === true || metadata.isCompleted === true ||
@@ -33,8 +37,9 @@ async function ensureSubscribers(env: Env) {
   )`).run();
 }
 async function telegramCall(env: Env, method: string, payload: unknown) {
-  if (!env.TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN is missing");
-  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+  const botToken = telegramBotToken(env);
+  if (!botToken) throw new Error("Telegram bot token is not configured.");
+  const response = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
   });
   const data = await response.json().catch(() => ({})) as { ok?: boolean; description?: string };
@@ -82,7 +87,7 @@ async function transcribeTelegramVoice(env: Env, fileId: string, mimeType = "aud
   const fileInfo = await telegramCall(env, "getFile", { file_id: fileId }) as unknown as { result?: { file_path?: string } };
   const filePath = fileInfo.result?.file_path;
   if (!filePath || filePath.includes("..")) throw new Error("Telegram did not return a valid voice-file path.");
-  const fileResponse = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`, { signal: AbortSignal.timeout(20000) });
+  const fileResponse = await fetch(`https://api.telegram.org/file/bot${telegramBotToken(env)}/${filePath}`, { signal: AbortSignal.timeout(20000) });
   if (!fileResponse.ok) throw new Error("Telegram voice file could not be downloaded.");
   const audioBytes = await fileResponse.arrayBuffer();
   if (!audioBytes.byteLength || audioBytes.byteLength > 20 * 1024 * 1024) throw new Error("Voice notes must be 20 MB or smaller.");
@@ -581,8 +586,10 @@ async function handleVerificationCallback(env: Env, callback: any) {
 }
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Telegram webhook secrets are not configured." }, 503);
-  if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Unauthorized" }, 401);
+  const botToken = telegramBotToken(env);
+  const webhookSecret = telegramWebhookSecret(env);
+  if (!botToken || !webhookSecret) return json({ error: "Telegram webhook secrets are not configured." }, 503);
+  if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== webhookSecret) return json({ error: "Unauthorized" }, 401);
   let update: any;
   try { update = await request.json(); } catch { return json({ ok: false }, 400); }
   if (update?.callback_query) {
