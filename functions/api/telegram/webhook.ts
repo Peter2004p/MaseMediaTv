@@ -132,13 +132,14 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
     season:number;episode:number;quality:string;file_name:string;catalog_title:string
   }>();
   if (!asset?.vault_chat_id || !asset.vault_message_id) return "failed";
-  const title = String(asset.catalog_title || asset.title || asset.file_name || "MaseNet media").trim();
+  // Keep the original uploaded filename visible in the delivered Telegram caption.
+  const fileName = String(asset.file_name || asset.title || asset.catalog_title || "MaseNet media").trim();
   const episodeLine = asset.media_kind === "drama" && Number(asset.episode) > 0
     ? `Episode ${Number(asset.episode)}${Number(asset.season) > 1 ? ` • Season ${Number(asset.season)}` : ""}`
     : "";
-  const quality = String(asset.quality || "").trim();
-  const detailsLine = [episodeLine, quality ? `(${quality} ⚙)` : ""].filter(Boolean).join("   ");
-  const caption = [title, detailsLine, "By: @MaseMediaTv 🚀"].filter(Boolean).join("\n\n").slice(0, 1024);
+  const qualityLine = String(asset.quality || "").trim();
+  const caption = [fileName, episodeLine, qualityLine ? `(${qualityLine} ⚙)` : "", "By: @MaseMediaTv 🚀"]
+    .filter(Boolean).join("\n\n").slice(0, 1024);
   try {
     await telegramCall(env, "copyMessage", {
       chat_id: chatId,
