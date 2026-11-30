@@ -274,6 +274,8 @@ async function handleEpisodePageCallback(env:Env,callback:any) {
   const match=String(callback?.data||"").match(/^epg:([a-zA-Z0-9_-]{1,52}):(\d{1,3})$/);
   const answer=async(message:string)=>{if(callbackId)try{await telegramCall(env,"answerCallbackQuery",{callback_query_id:callbackId,text:message.slice(0,180),show_alert:false})}catch{}};
   if(!match||!senderId||senderId!==chatId||callback?.message?.chat?.type!=="private"){await answer("This episode list button is invalid.");return json({ok:true,ignored:"invalid_episode_page_callback"})}
+  const channelAccess=await getRequiredChannelMemberships(env,senderId);
+  if(!channelAccess.allowed){await answer("Join both official channels to use the MaseNet bot.");await sendChannelGate(env,senderId,channelAccess.membership,channelAccess.errors);return json({ok:true,verificationRequired:true,membership:channelAccess.membership})}
   const title=await env.DB.prepare("SELECT id,name,kind,year,metadata_json FROM titles WHERE id=?").bind(match[1]).first<{id:string;name:string;kind:string;year:number|null;metadata_json:string}>();
   if(!title){await answer("This title is no longer available.");return json({ok:true,titleMissing:true})}
   const episodes=await getTitleEpisodeLinks(env,title.id,title.kind,title.metadata_json);
@@ -595,6 +597,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const title = chatTitle(chat);
   const appUrl = "https://masetv-cloudflare-migration.pages.dev"; // Always open the current production Mini App, never an old preview URL.
   const keyboard = { inline_keyboard: [[{ text: "🚀 Open MaseNet", web_app: { url: appUrl } }]] };
+  // Enforce both channel memberships before processing any private bot message,
+  // including voice notes, commands, downloads and AI requests.
+  if (chatType === "private") {
+    const channelAccess = await getRequiredChannelMemberships(env, chatId);
+    if (!channelAccess.allowed) {
+      await sendChannelGate(env, chatId, channelAccess.membership, channelAccess.errors);
+      return json({ ok: true, verificationRequired: true, membership: channelAccess.membership });
+    }
+  }
   const voiceAttachment = message?.voice || message?.audio;
   if (chatType === "private" && voiceAttachment?.file_id) {
     const allowedVoiceRequest = await reserveTelegramAIRequest(env, chatId, 10).catch(() => false);
@@ -615,11 +626,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   if (chatType === "private") {
-    const channelAccess = await getRequiredChannelMemberships(env, chatId);
-    if (!channelAccess.allowed) {
-      await sendChannelGate(env, chatId, channelAccess.membership, channelAccess.errors);
-      return json({ ok: true, verificationRequired: true, membership: channelAccess.membership });
-    }
     const startMatch = text.match(/^\/start(?:@\w+)?(?:\s+([\w-]+))?$/i);
     if (startMatch) {
       const startPayload = (startMatch[1] || "").toLowerCase();
