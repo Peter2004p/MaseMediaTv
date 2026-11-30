@@ -132,8 +132,8 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
     season:number;episode:number;quality:string;file_name:string;catalog_title:string
   }>();
   if (!asset?.vault_chat_id || !asset.vault_message_id) return "failed";
-  // Keep the original uploaded filename visible in the delivered Telegram caption.
-  const fileName = String(asset.file_name || asset.title || asset.catalog_title || "MaseNet media").trim();
+  // Show the clean catalogue title; episode and quality are displayed on their own lines.
+  const fileName = String(asset.catalog_title || asset.title || "MaseNet media").trim();
   const episodeLine = asset.media_kind === "drama" && Number(asset.episode) > 0
     ? `Episode ${Number(asset.episode)}${Number(asset.season) > 1 ? ` • Season ${Number(asset.season)}` : ""}`
     : "";
