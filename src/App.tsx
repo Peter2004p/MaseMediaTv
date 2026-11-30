@@ -834,7 +834,7 @@ function youtubeVideoId(raw:string):string{
  }catch{return ''}
 }
 function TrailerPreview({url}:{url:string}){
- const safe=/^https?:\\/\\//i.test(url.trim())?url.trim():'';
+ const safe=/^https?:\/\//i.test(url.trim())?url.trim():'';
  const youtubeId=youtubeVideoId(safe);
  if(!youtubeId)return null;
  const youtubeUrl='https://www.youtube.com/watch?v='+encodeURIComponent(youtubeId);
