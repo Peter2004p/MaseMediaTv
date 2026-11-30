@@ -30,6 +30,51 @@ const telegram = async (env: Env, method: string, payload: Record<string, unknow
   if (!response.ok || !result.ok) throw new Error(result.description || "Telegram API request failed.");
   return result;
 };
+async function deliverVaultDownload(env: Env, chatId: string, rawToken: string): Promise<"delivered"|"invalid"|"failed"> {
+  const token = rawToken.toLowerCase();
+  if (!/^[a-f0-9]{48}$/.test(token)) return "invalid";
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const tokenHash = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+  const claimMarker = "processing:" + Math.floor(Date.now() / 1000);
+  const claim = await env.DB.prepare(`
+    UPDATE telegram_media_delivery_tokens SET used_at=?
+    WHERE token_hash=? AND expires_at>datetime('now')
+      AND (used_at IS NULL OR (substr(used_at,1,11)='processing:' AND CAST(substr(used_at,12) AS INTEGER)<unixepoch()-120))
+      AND media_asset_id IN (SELECT id FROM telegram_media_assets WHERE status='published' AND rights_confirmed=1)
+    RETURNING media_asset_id
+  `).bind(claimMarker, tokenHash).first<{media_asset_id:string}>();
+  if (!claim?.media_asset_id) return "invalid";
+  const release = async () => {
+    await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=NULL WHERE token_hash=? AND used_at=?")
+      .bind(tokenHash, claimMarker).run().catch(() => undefined);
+  };
+  const asset = await env.DB.prepare(`
+    SELECT a.vault_chat_id,a.vault_message_id,a.title,a.media_kind,a.season,a.episode,a.quality,
+      COALESCE(t.name,a.title) AS catalog_title
+    FROM telegram_media_assets a LEFT JOIN titles t ON t.id=a.title_id
+    WHERE a.id=? AND a.status='published' AND a.rights_confirmed=1
+  `).bind(claim.media_asset_id).first<{
+    vault_chat_id:string;vault_message_id:number;title:string;media_kind:string;
+    season:number;episode:number;quality:string;catalog_title:string
+  }>();
+  if (!asset?.vault_chat_id || !asset.vault_message_id) { await release(); return "failed"; }
+  const title = String(asset.catalog_title || asset.title || "MaseNet media").trim();
+  const episode = asset.media_kind === "drama" && Number(asset.episode) > 0
+    ? "Episode " + Number(asset.episode) + (Number(asset.season) > 1 ? " • Season " + Number(asset.season) : "") : "";
+  const caption = [title, episode, asset.quality ? "(" + asset.quality + " ⚙)" : "", "By: @MaseMediaTv 🚀"].filter(Boolean).join("\n\n").slice(0,1024);
+  try {
+    await telegram(env, "copyMessage", { chat_id:chatId, from_chat_id:asset.vault_chat_id, message_id:asset.vault_message_id, caption });
+  } catch (error) {
+    await release();
+    console.error("MaseNet Stream Manager download delivery failed:", error instanceof Error ? error.message : "unknown error");
+    return "failed";
+  }
+  await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at=?")
+    .bind(tokenHash, claimMarker).run().catch(() => undefined);
+  await env.DB.prepare("INSERT INTO telegram_media_delivery_logs(media_asset_id,chat_id) VALUES (?,?)")
+    .bind(claim.media_asset_id, chatId).run().catch(() => undefined);
+  return "delivered";
+}
 const parseStream = (raw: string): ParsedStream | null => {
   let url: URL;
   try { url = new URL(raw); } catch { return null; }
@@ -268,10 +313,22 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return json({ ok: true, applied: result.ok });
   }
   const message = update.message;
+  const incoming = String(message?.text || message?.caption || "").trim();
+  const chatId = String(message?.chat?.id || "");
+  const downloadStart = incoming.match(/^\/start(?:@\\w+)?\\s+dl_([a-f0-9]{48})$/i);
+  if (message?.chat?.type === "private" && chatId && downloadStart) {
+    const delivery = await deliverVaultDownload(env, chatId, downloadStart[1]);
+    const reply = delivery === "delivered"
+      ? "✅ Your MaseNet file is ready. The published media has been delivered above."
+      : delivery === "invalid"
+        ? "This download link is invalid, expired, or already used. Return to MaseNet and request a fresh link."
+        : "I couldn't deliver this file just now. Please tap the download link again or request a fresh link from MaseNet.";
+    await telegram(env, "sendMessage", { chat_id:chatId, text:reply });
+    return json({ ok:true, vaultDelivery:delivery });
+  }
   if (!message || String(message.chat?.type || "") !== "private" || String(message.from?.id || "") !== adminId || String(message.chat?.id || "") !== adminId) {
     return json({ ok: true, ignored: true });
   }
-  const incoming = String(message.text || message.caption || "").trim();
   if (/^\/(start|help)(?:\s|$)/i.test(incoming)) {
     await telegram(env, "sendMessage", { chat_id: adminId, text: "MaseNet Stream Manager is ready. Forward a movie or drama Streamlink URL and I will automatically publish it. New titles and episodes are announced; matching quality/codec links are replaced, while different versions are added." });
     return json({ ok: true });
