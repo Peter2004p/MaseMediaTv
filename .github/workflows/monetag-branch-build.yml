@@ -1,5 +1,6 @@
 name: Monetag branch build check
 
+# Keep this workflow on the isolated Monetag branch; pushes also refresh its Pages preview.
 on:
   push:
     branches:
