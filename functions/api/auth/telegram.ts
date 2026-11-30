@@ -1,6 +1,7 @@
 import { json, sha256 } from "./_shared";
 
-interface Env { DB: D1Database; TELEGRAM_BOT_TOKEN?: string; }
+interface Env { DB: D1Database; TELEGRAM_BOT_TOKEN?: string; MASE_STREAM_BOT_TOKEN?: string; }
+const telegramBotToken = (env: Env) => String(env.TELEGRAM_BOT_TOKEN || env.MASE_STREAM_BOT_TOKEN || "").trim();
 
 async function hmac(key: BufferSource, data: string) {
   const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -8,7 +9,8 @@ async function hmac(key: BufferSource, data: string) {
 }
 
 export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
-  if (!env.TELEGRAM_BOT_TOKEN) return json({ error: "Telegram bot is not configured" }, 503);
+  const botToken = telegramBotToken(env);
+  if (!botToken) return json({ error: "Telegram bot is not configured" }, 503);
   const body = await request.json().catch(() => ({})) as { initData?: string };
   const initData = String(body.initData || "");
   if (!initData || initData.length > 8192) return json({ error: "Missing Telegram initData" }, 400);
@@ -22,7 +24,7 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
   const entries: Array<[string, string]> = [];
   params.forEach((value, key) => entries.push([key, value]));
   const check = entries.sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => key + "=" + value).join("\n");
-  const secret = await hmac(new TextEncoder().encode("WebAppData"), env.TELEGRAM_BOT_TOKEN);
+  const secret = await hmac(new TextEncoder().encode("WebAppData"), botToken);
   const sig = await hmac(secret, check);
   const expected = [...sig].map(x => x.toString(16).padStart(2, "0")).join("");
   if (expected.length !== hash.length) return json({ error: "Telegram signature validation failed" }, 401);
