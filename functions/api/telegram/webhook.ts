@@ -5,6 +5,8 @@ interface Env {
   DB: D1Database;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
+  MASE_STREAM_BOT_TOKEN?: string;
+  MASE_STREAM_BOT_WEBHOOK_SECRET?: string;
   TELEGRAM_WEBAPP_URL?: string;
   TELEGRAM_MINI_APP_URL?: string;
   ADMIN_TELEGRAM_CHAT_ID?: string;
@@ -17,6 +19,8 @@ interface Env {
   AI?: { run(model:string,input:{messages:Array<{role:"system"|"user"|"assistant";content:string}>;max_tokens?:number;chat_template_kwargs?:{enable_thinking?:boolean}}):Promise<unknown> };
 }
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+const telegramBotToken = (env: Env) => String(env.TELEGRAM_BOT_TOKEN || env.MASE_STREAM_BOT_TOKEN || "").trim();
+const telegramWebhookSecret = (env: Env) => String(env.TELEGRAM_WEBHOOK_SECRET || env.MASE_STREAM_BOT_WEBHOOK_SECRET || "").trim();
 function isEndedMetadata(metadata: Record<string, unknown>): boolean {
   const status = String(metadata.status || metadata.releaseStatus || metadata.availabilityStatus || "").trim().toLowerCase();
   return metadata.ended === true || metadata.isEnded === true || metadata.completed === true || metadata.isCompleted === true ||
@@ -33,8 +37,9 @@ async function ensureSubscribers(env: Env) {
   )`).run();
 }
 async function telegramCall(env: Env, method: string, payload: unknown) {
-  if (!env.TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN is missing");
-  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+  const botToken = telegramBotToken(env);
+  if (!botToken) throw new Error("Telegram bot token is not configured.");
+  const response = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
   });
   const data = await response.json().catch(() => ({})) as { ok?: boolean; description?: string };
@@ -82,7 +87,7 @@ async function transcribeTelegramVoice(env: Env, fileId: string, mimeType = "aud
   const fileInfo = await telegramCall(env, "getFile", { file_id: fileId }) as unknown as { result?: { file_path?: string } };
   const filePath = fileInfo.result?.file_path;
   if (!filePath || filePath.includes("..")) throw new Error("Telegram did not return a valid voice-file path.");
-  const fileResponse = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`, { signal: AbortSignal.timeout(20000) });
+  const fileResponse = await fetch(`https://api.telegram.org/file/bot${telegramBotToken(env)}/${filePath}`, { signal: AbortSignal.timeout(20000) });
   if (!fileResponse.ok) throw new Error("Telegram voice file could not be downloaded.");
   const audioBytes = await fileResponse.arrayBuffer();
   if (!audioBytes.byteLength || audioBytes.byteLength > 20 * 1024 * 1024) throw new Error("Voice notes must be 20 MB or smaller.");
@@ -110,17 +115,30 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
   if (!/^[a-f0-9]{48}$/.test(token)) return "invalid";
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   const tokenHash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  // Claim atomically, but do not consume the token until Telegram confirms delivery.
+  // A processing claim older than two minutes can be recovered after a Worker timeout.
+  const claimMarker = "processing:" + Math.floor(Date.now() / 1000);
   const claim = await env.DB.prepare(`
     UPDATE telegram_media_delivery_tokens
-    SET used_at=datetime('now')
-    WHERE token_hash=? AND used_at IS NULL AND expires_at>datetime('now')
+    SET used_at=?
+    WHERE token_hash=? AND expires_at>datetime('now')
+      AND (used_at IS NULL OR (
+        substr(used_at,1,11)='processing:' AND
+        CAST(substr(used_at,12) AS INTEGER) < unixepoch()-120
+      ))
       AND media_asset_id IN (
         SELECT id FROM telegram_media_assets
         WHERE status='published' AND rights_confirmed=1
       )
     RETURNING media_asset_id
-  `).bind(tokenHash).first<{media_asset_id:string}>();
+  `).bind(claimMarker, tokenHash).first<{media_asset_id:string}>();
   if (!claim?.media_asset_id) return "invalid";
+  const releaseClaim = async () => {
+    await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=NULL WHERE token_hash=? AND used_at=?")
+      .bind(tokenHash, claimMarker).run().catch((error) => {
+        console.error("MaseNet download claim recovery failed", error instanceof Error ? error.message : "unknown error");
+      });
+  };
   const asset = await env.DB.prepare(
     `SELECT a.vault_chat_id,a.vault_message_id,a.title,a.media_kind,a.season,a.episode,a.quality,a.file_name,
       COALESCE(t.name,a.title) AS catalog_title
@@ -131,8 +149,10 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
     vault_chat_id:string;vault_message_id:number;title:string;media_kind:string;
     season:number;episode:number;quality:string;file_name:string;catalog_title:string
   }>();
-  if (!asset?.vault_chat_id || !asset.vault_message_id) return "failed";
-  // Show the clean catalogue title; episode and quality are displayed on their own lines.
+  if (!asset?.vault_chat_id || !asset.vault_message_id) {
+    await releaseClaim();
+    return "failed";
+  }
   const fileName = String(asset.catalog_title || asset.title || "MaseNet media").trim();
   const episodeLine = asset.media_kind === "drama" && Number(asset.episode) > 0
     ? `Episode ${Number(asset.episode)}${Number(asset.season) > 1 ? ` • Season ${Number(asset.season)}` : ""}`
@@ -147,14 +167,23 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
       message_id: asset.vault_message_id,
       caption
     });
-    await env.DB.prepare(
-      "INSERT INTO telegram_media_delivery_logs(media_asset_id,chat_id) VALUES (?,?)"
-    ).bind(claim.media_asset_id, chatId).run();
-    return "delivered";
   } catch (error) {
+    await releaseClaim();
     console.error("MaseNet vault delivery failed", error instanceof Error ? error.message : "unknown error");
     return "failed";
   }
+  // Telegram has accepted the copy. Consume the token before writing optional analytics,
+  // so an analytics failure can never make a successful delivery repeatable.
+  await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at=?")
+    .bind(tokenHash, claimMarker).run().catch((error) => {
+      console.error("MaseNet delivered-token finalization failed", error instanceof Error ? error.message : "unknown error");
+    });
+  await env.DB.prepare(
+    "INSERT INTO telegram_media_delivery_logs(media_asset_id,chat_id) VALUES (?,?)"
+  ).bind(claim.media_asset_id, chatId).run().catch((error) => {
+    console.error("MaseNet delivery analytics write failed", error instanceof Error ? error.message : "unknown error");
+  });
+  return "delivered";
 }
 
 async function reserveTelegramAIRequest(env: Env, chatId: string, limit = 10): Promise<boolean> {
@@ -557,8 +586,10 @@ async function handleVerificationCallback(env: Env, callback: any) {
 }
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Telegram webhook secrets are not configured." }, 503);
-  if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Unauthorized" }, 401);
+  const botToken = telegramBotToken(env);
+  const webhookSecret = telegramWebhookSecret(env);
+  if (!botToken || !webhookSecret) return json({ error: "Telegram webhook secrets are not configured." }, 503);
+  if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== webhookSecret) return json({ error: "Unauthorized" }, 401);
   let update: any;
   try { update = await request.json(); } catch { return json({ ok: false }, 400); }
   if (update?.callback_query) {
@@ -652,7 +683,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         } else if (delivery === "invalid") {
           await sendMessage(env, chatId, "This download link is invalid, expired, or has already been used. Please return to MaseNet and request a fresh download link.");
         } else {
-          await sendMessage(env, chatId, "I couldn't deliver this file right now. Please request a fresh download link from MaseNet or try again later.");
+          const retryMarkup = { inline_keyboard: [[{ text: "🔄 Retry this download", url: "https://t.me/MaseTv_Bot?start=dl_" + startPayload.slice(3) }]] };
+          await sendMessage(env, chatId, "I couldn't deliver this file just now. Your download link has been kept available so you can retry. If it still fails, return to MaseNet and request a fresh link.", retryMarkup);
         }
         return json({ ok: true, vaultDelivery: delivery });
       }
