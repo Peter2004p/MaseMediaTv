@@ -55,30 +55,31 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
   const membershipCheckErrors: Partial<Record<"masemedia" | "moondramac", string>> = {};
 
   if (!membershipFresh) {
-    let checksSucceeded = true;
-    for (const [channel, key] of [["@MaseMediaTv", "masemedia"], ["@MoonDramaC", "moondramac"]] as const) {
-      try {
-        const response = await fetch("https://api.telegram.org/bot" + botToken + "/getChatMember?chat_id=" +
-          encodeURIComponent(channel) + "&user_id=" + encodeURIComponent(chatId));
-        const result = await response.json().catch(() => ({})) as {
-          ok?: boolean; description?: string;
-          result?: { status?: string; is_member?: boolean };
-        };
-        if (!response.ok || !result.ok) {
-          checksSucceeded = false;
-          membershipCheckErrors[key] = String(result.description || "Telegram could not confirm this channel membership.");
-          membership[key] = false;
-          continue;
+    const checks = await Promise.all(
+      ([["@MaseMediaTv", "masemedia"], ["@MoonDramaC", "moondramac"]] as const).map(async ([channel, key]) => {
+        try {
+          const response = await fetch("https://api.telegram.org/bot" + botToken + "/getChatMember?chat_id=" +
+            encodeURIComponent(channel) + "&user_id=" + encodeURIComponent(chatId), { signal: AbortSignal.timeout(8000) });
+          const result = await response.json().catch(() => ({})) as {
+            ok?: boolean; description?: string;
+            result?: { status?: string; is_member?: boolean };
+          };
+          if (!response.ok || !result.ok) {
+            membershipCheckErrors[key] = String(result.description || "Telegram could not confirm this channel membership.");
+            return false;
+          }
+          const status = String(result.result?.status || "");
+          return ["member", "administrator", "creator"].includes(status) ||
+            (status === "restricted" && result.result?.is_member === true);
+        } catch {
+          membershipCheckErrors[key] = "Telegram membership check is temporarily unavailable.";
+          return false;
         }
-        const status = String(result.result?.status || "");
-        membership[key] = ["member", "administrator", "creator"].includes(status) ||
-          (status === "restricted" && result.result?.is_member === true);
-      } catch {
-        checksSucceeded = false;
-        membership[key] = false;
-        membershipCheckErrors[key] = "Telegram membership check is temporarily unavailable.";
-      }
-    }
+      })
+    );
+    membership.masemedia = checks[0];
+    membership.moondramac = checks[1];
+    const checksSucceeded = Object.keys(membershipCheckErrors).length === 0;
     if (checksSucceeded) {
       await env.DB.prepare(
         "INSERT INTO telegram_access_verification (chat_id,masemedia_ok,moondramac_ok,membership_checked_at,updated_at) VALUES (?,?,?,datetime('now'),datetime('now')) ON CONFLICT(chat_id) DO UPDATE SET masemedia_ok=excluded.masemedia_ok,moondramac_ok=excluded.moondramac_ok,membership_checked_at=datetime('now'),updated_at=datetime('now')"
