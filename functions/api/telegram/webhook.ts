@@ -122,14 +122,29 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
   `).bind(tokenHash).first<{media_asset_id:string}>();
   if (!claim?.media_asset_id) return "invalid";
   const asset = await env.DB.prepare(
-    "SELECT vault_chat_id,vault_message_id FROM telegram_media_assets WHERE id=? AND status='published' AND rights_confirmed=1"
-  ).bind(claim.media_asset_id).first<{vault_chat_id:string;vault_message_id:number}>();
+    `SELECT a.vault_chat_id,a.vault_message_id,a.title,a.media_kind,a.season,a.episode,a.quality,a.file_name,
+      COALESCE(t.name,a.title) AS catalog_title
+     FROM telegram_media_assets a
+     LEFT JOIN titles t ON t.id=a.title_id
+     WHERE a.id=? AND a.status='published' AND a.rights_confirmed=1`
+  ).bind(claim.media_asset_id).first<{
+    vault_chat_id:string;vault_message_id:number;title:string;media_kind:string;
+    season:number;episode:number;quality:string;file_name:string;catalog_title:string
+  }>();
   if (!asset?.vault_chat_id || !asset.vault_message_id) return "failed";
+  const title = String(asset.catalog_title || asset.title || asset.file_name || "MaseNet media").trim();
+  const episodeLine = asset.media_kind === "drama" && Number(asset.episode) > 0
+    ? `Episode ${Number(asset.episode)}${Number(asset.season) > 1 ? ` • Season ${Number(asset.season)}` : ""}`
+    : "";
+  const quality = String(asset.quality || "").trim();
+  const detailsLine = [episodeLine, quality ? `(${quality} ⚙)` : ""].filter(Boolean).join("   ");
+  const caption = [title, detailsLine, "By: @MaseMediaTv 🚀"].filter(Boolean).join("\\n\\n").slice(0, 1024);
   try {
     await telegramCall(env, "copyMessage", {
       chat_id: chatId,
       from_chat_id: asset.vault_chat_id,
-      message_id: asset.vault_message_id
+      message_id: asset.vault_message_id,
+      caption
     });
     await env.DB.prepare(
       "INSERT INTO telegram_media_delivery_logs(media_asset_id,chat_id) VALUES (?,?)"
