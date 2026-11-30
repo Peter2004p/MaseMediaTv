@@ -138,7 +138,7 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
     : "";
   const quality = String(asset.quality || "").trim();
   const detailsLine = [episodeLine, quality ? `(${quality} ⚙)` : ""].filter(Boolean).join("   ");
-  const caption = [title, detailsLine, "By: @MaseMediaTv 🚀"].filter(Boolean).join("\\n\\n").slice(0, 1024);
+  const caption = [title, detailsLine, "By: @MaseMediaTv 🚀"].filter(Boolean).join("\n\n").slice(0, 1024);
   try {
     await telegramCall(env, "copyMessage", {
       chat_id: chatId,
