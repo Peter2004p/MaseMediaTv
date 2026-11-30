@@ -5,6 +5,7 @@ import './telegram-verification.css';
 import './assistant-liquid-glass.css';
 import './welcome.css';
 import './homepage-catalog-refinement.css';
+import './settings-performance.css';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { api, auth, image } from './cloudflare-client';
 import { ProfileManager, WatchPartyPage } from './AccountFeatures';
