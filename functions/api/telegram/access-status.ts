@@ -1,4 +1,5 @@
-interface Env { DB: D1Database; TELEGRAM_BOT_TOKEN?: string; }
+interface Env { DB: D1Database; TELEGRAM_BOT_TOKEN?: string; MASE_STREAM_BOT_TOKEN?: string; }
+const telegramBotToken = (env: Env) => String(env.TELEGRAM_BOT_TOKEN || env.MASE_STREAM_BOT_TOKEN || "").trim();
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 async function hmac(key: BufferSource, data: string) {
   const cryptoKey = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -7,7 +8,8 @@ async function hmac(key: BufferSource, data: string) {
 const hex = (value: Uint8Array) => [...value].map(byte => byte.toString(16).padStart(2, "0")).join("");
 
 export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
-  if (!env.TELEGRAM_BOT_TOKEN) return json({ error: "Telegram membership verification is not configured." }, 503);
+  const botToken = telegramBotToken(env);
+  if (!botToken) return json({ error: "Telegram membership verification is not configured." }, 503);
   const body = await request.json().catch(() => ({})) as { initData?: string };
   const params = new URLSearchParams(String(body.initData || ""));
   const hash = params.get("hash") || "";
@@ -20,7 +22,7 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
   const entries: Array<[string, string]> = [];
   params.forEach((value, key) => entries.push([key, value]));
   const checkString = entries.sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => key + "=" + value).join("\n");
-  const secret = await hmac(new TextEncoder().encode("WebAppData"), env.TELEGRAM_BOT_TOKEN);
+  const secret = await hmac(new TextEncoder().encode("WebAppData"), botToken);
   const expected = hex(await hmac(secret, checkString));
   if (expected.length !== hash.length) return json({ error: "Telegram session validation failed." }, 401);
   let mismatch = 0;
@@ -56,7 +58,7 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
     let checksSucceeded = true;
     for (const [channel, key] of [["@MaseMediaTv", "masemedia"], ["@MoonDramaC", "moondramac"]] as const) {
       try {
-        const response = await fetch("https://api.telegram.org/bot" + env.TELEGRAM_BOT_TOKEN + "/getChatMember?chat_id=" +
+        const response = await fetch("https://api.telegram.org/bot" + botToken + "/getChatMember?chat_id=" +
           encodeURIComponent(channel) + "&user_id=" + encodeURIComponent(chatId));
         const result = await response.json().catch(() => ({})) as {
           ok?: boolean; description?: string;
