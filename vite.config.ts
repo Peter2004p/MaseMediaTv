@@ -16,7 +16,6 @@ export default defineConfig({
           if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) {
             return 'vendor-react';
           }
-          if (id.includes('/node_modules/hls.js/')) return 'vendor-hls';
           if (id.includes('/node_modules/lucide-react/')) return 'vendor-icons';
         },
       },
