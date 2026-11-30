@@ -83,7 +83,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
     current.episodes = [...seen.values()].sort((a,b) => Number(a.season||1)-Number(b.season||1) || Number(a.episode||1)-Number(b.episode||1));
     for (const field of ["description","posterUrl","posterPath","trailerUrl","year"]) if (!current[field] && title[field]) current[field] = title[field];
   }
-  return json({ titles: [...standaloneMovies, ...grouped.values()] });
+  return Response.json({ titles: [...standaloneMovies, ...grouped.values()] }, { headers: { "Cache-Control": "public, max-age=20, s-maxage=30, stale-while-revalidate=120" } });
 };
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const gate = await requireAdmin(request, env); if (gate.response) return gate.response;
