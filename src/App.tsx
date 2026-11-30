@@ -823,7 +823,7 @@ function EpisodeRadar({title}:{title:Title}){
  </section>;
 }
 
-function Detail({title,go,profileId,progress,setProgress,positions,setPositions,lastEpisodes,setLastEpisodes,completed,setCompleted,saved,setSaved}:{title:Title;go:(x:string)=>void;profileId:string;progress:Record<string,number>;setProgress:(x:Record<string,number>)=>void;positions:Record<string,number>;setPositions:(x:Record<string,number>|((current:Record<string,number>)=>Record<string,number>))=>void;lastEpisodes:Record<string,string>;setLastEpisodes:(x:Record<string,string>|((current:Record<string,string>)=>Record<string,string>))=>void;completed:Record<string,boolean>;setCompleted:(x:Record<string,boolean>)=>void;saved:string[];setSaved:(x:string[])=>void}){
+function Detail({title,go,saved,setSaved}:{title:Title;go:(x:string)=>void;saved:string[];setSaved:(x:string[])=>void}){
  const [vaultAssets,setVaultAssets]=useState<any[]>([]);
  const [vaultLoading,setVaultLoading]=useState(true);
  const [vaultError,setVaultError]=useState('');
@@ -853,28 +853,15 @@ function Detail({title,go,profileId,progress,setProgress,positions,setPositions,
   return [...merged.values()].sort((a,b)=>a.season-b.season||a.episode-b.episode);
  },[title.episodes,title.type,vaultAssets]);
  const seasons=[...new Set(availableEpisodes.map(e=>e.season))];
- const initialEpisode:Episode|null=null;
- const [season,setSeason]=useState(initialEpisode?.season||seasons[0]||1);
+ const [season,setSeason]=useState(seasons[0]||1);
  const [episodePage,setEpisodePage]=useState(0);
  useEffect(()=>{if(seasons.length&&!seasons.includes(season))setSeason(seasons[0]);},[seasons.join('|'),season]);
  useEffect(()=>{setEpisodePage(0);},[season,title.id]);
  const seasonEpisodes=availableEpisodes.filter(e=>e.season===season);
  const episodePageCount=Math.max(1,Math.ceil(seasonEpisodes.length/10));
  const visibleEpisodes=seasonEpisodes.slice(episodePage*10,(episodePage+1)*10);
- const [episode,setEpisode]=useState<Episode|null>(initialEpisode);
- const watchedEpisodes=useRef(new Set<string>());
- const [autoNextSeconds,setAutoNextSeconds]=useState(0);
- const [playRequest,setPlayRequest]=useState(0);
- const nextEpisodeRef=useRef<Episode|null>(null);
- useEffect(()=>{if(episode&&!availableEpisodes.some(ep=>ep.id===episode.id)){const first=availableEpisodes[0]||null;setEpisode(first);if(first)setSeason(first.season)}},[availableEpisodes,episode]);
- const choose=(e:Episode)=>{setAutoNextSeconds(0);setEpisode(e);setSeason(e.season);setProgress({...progress,[title.id]:Math.max(progress[title.id]||0,1)})};
  const toggle=()=>setSaved(saved.includes(title.id)?saved.filter(x=>x!==title.id):[...saved,title.id]);
- const next=episode?availableEpisodes.find(e=>e.season>episode.season||(e.season===episode.season&&e.episode>episode.episode)):undefined;
- nextEpisodeRef.current=next||null;
- useEffect(()=>{if(autoNextSeconds<=0)return;const timer=window.setTimeout(()=>{if(autoNextSeconds===1){const upcoming=nextEpisodeRef.current;if(upcoming&&upcoming.streamUrl){setEpisode(upcoming);setSeason(upcoming.season);setPlayRequest(value=>value+1)}setAutoNextSeconds(0)}else setAutoNextSeconds(value=>value-1)},1000);return()=>window.clearTimeout(timer)},[autoNextSeconds]);
- const previous=episode?[...availableEpisodes].reverse().find(e=>e.season<episode.season||(e.season===episode.season&&e.episode<episode.episode)):undefined;
- useEffect(()=>{api.post('/api/title-experience',{action:'event',titleId:title.id,eventType:'view'}).catch(()=>{})},[title.id]);
- const downloadVaultAsset=async(assetId:string)=>{const tab=window.open('about:blank','_blank');try{const response=await api.post('/api/media/download-token',{assetId});const url=String(response.data?.telegramUrl||'');const parsed=new URL(url);const token=parsed.searchParams.get('start')||'';if(parsed.protocol!=='https:'||parsed.hostname!=='t.me'||parsed.pathname!=='/MaseTv_Bot'||!token.startsWith('dl_'))throw new Error('MaseNet could not create a valid Telegram delivery link.');if(tab)tab.location.href=url;else window.location.assign(url)}catch(e){tab?.close();window.alert((e as any)?.response?.data?.error||(e instanceof Error?e.message:'Could not prepare Telegram delivery.'))}};
+
  if(!premiereLoaded)return <main className="page detail"><section className="emptyState"><h2>Checking release schedule…</h2></section></main>;
  if(releasePending){const localRelease=new Date(scheduledReleaseMs);const parts=[Math.floor(releaseRemaining/86400000)+'d',String(Math.floor(releaseRemaining%86400000/3600000)).padStart(2,'0')+'h',String(Math.floor(releaseRemaining%3600000/60000)).padStart(2,'0')+'m',String(Math.floor(releaseRemaining%60000/1000)).padStart(2,'0')+'s'];return <main className="page detail"><button className="back" onClick={()=>go('#/home')}><ArrowLeft size={15}/> Library</button><section className="maseScheduledReleasePage"><span className="iqKicker">MASETV · COMING SOON</span><h1>{title.name}</h1><p>{scheduledPremiere.description||'This movie or drama is scheduled to premiere soon.'}</p><div className="maseScheduledReleaseTimer" aria-live="off">{parts.map((part,i)=><span key={i}>{part}</span>)}</div><b>Come back at {localRelease.toLocaleString([], {dateStyle:'full',timeStyle:'short'})}</b><small>Your device time zone · {Intl.DateTimeFormat().resolvedOptions().timeZone||'Local time'}</small><p>Episodes and movie files will become available automatically when the scheduled release time arrives.</p></section></main>}
  return <div className="page detail"><button className="back" onClick={()=>go('#/home')}><ArrowLeft size={15}/> Library</button><section className="detailHero"><Poster title={title}/><div><small className="eyebrow">{title.type} · {title.year}</small><h1>{title.name}</h1><p>{title.description||'No description has been added yet.'}</p><div className="chips"><span>{title.quality}</span><span>{availableEpisodes.length} {title.type==='Drama'?'episodes':'media files'}</span><span>{title.type==='Drama'?'Drama library':'Movie library'}</span></div><div className="actions"><button className="secondary" onClick={toggle}>{saved.includes(title.id)?'Saved':'My List'}</button></div></div></section>
