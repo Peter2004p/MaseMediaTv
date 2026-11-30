@@ -5092,3 +5092,11 @@ body:has(.app.theme-light),
   .app>header.nav.maseReferenceHeader>.brand .brandLogo{width:35px!important;height:35px!important;min-width:35px!important;max-width:35px!important;flex-basis:35px!important}
   .app>header.nav.maseReferenceHeader>.brand .brandName{font-size:15px!important}
 }
+
+/* MaseNet performance mode: keep motion subtle and avoid costly full-page effects. */
+*,*::before,*::after{
+  animation-duration:0.01ms!important;
+  animation-iteration-count:1!important;
+  transition-duration:0.01ms!important;
+  scroll-behavior:auto!important;
+}
