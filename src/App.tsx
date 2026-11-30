@@ -839,7 +839,7 @@ function TrailerPreview({url}:{url:string}){
  const youtubeId=youtubeVideoId(safe);
  if(!youtubeId)return null;
  const youtubeUrl='https://www.youtube.com/watch?v='+encodeURIComponent(youtubeId);
- return <section className="maseTrailerPlayer" aria-label="YouTube trailer">
+ return <section className="youtubeTrailerLinkSection" aria-label="YouTube trailer">
   <div className="playerHeading"><div><small>OFFICIAL TRAILER</small><h3>Watch trailer on YouTube</h3></div></div>
   <a className="primary" href={youtubeUrl} target="_blank" rel="noopener noreferrer"><Youtube size={17}/> Open trailer on YouTube</a>
  </section>;
