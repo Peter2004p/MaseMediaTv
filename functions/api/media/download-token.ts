@@ -35,7 +35,7 @@ export const onRequestPost: PagesFunction<Env> = async ({request,env}) => {
     const bytes = crypto.getRandomValues(new Uint8Array(24));
     const token = [...bytes].map((x)=>x.toString(16).padStart(2,"0")).join("");
     const tokenHash = await sha256(token);
-    await env.DB.prepare("DELETE FROM telegram_media_delivery_tokens WHERE expires_at <= datetime('now') OR used_at IS NOT NULL").run();
+    await env.DB.prepare("DELETE FROM telegram_media_delivery_tokens WHERE expires_at <= datetime('now') OR (used_at IS NOT NULL AND used_at NOT LIKE 'processing:%')").run();
     await env.DB.prepare(
       "INSERT INTO telegram_media_delivery_tokens(token_hash,media_asset_id,expires_at) VALUES(?,?,datetime('now','+10 minutes'))"
     ).bind(tokenHash,assetId).run();
