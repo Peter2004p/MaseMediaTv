@@ -1,0 +1,34 @@
+/* Lightweight Settings / Customize panel transitions for mobile. */
+.app .backdrop:has(.settingsIslandSide) {
+  background: rgba(5, 12, 16, .22) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.app .settingsIslandSide {
+  background: rgba(13, 19, 17, .97) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transform-origin: top left !important;
+  animation: maseSettingsFastOpen .22s cubic-bezier(.2, .75, .25, 1) both !important;
+  will-change: transform, opacity;
+  contain: layout paint;
+  overscroll-behavior: contain;
+}
+.app .settingsIslandSide.closing {
+  animation: maseSettingsFastClose .14s ease-in both !important;
+}
+@keyframes maseSettingsFastOpen {
+  from { opacity: 0; transform: translate3d(-8px, -8px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes maseSettingsFastClose {
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(-5px, -4px, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app .settingsIslandSide,
+  .app .settingsIslandSide.closing {
+    animation: none !important;
+    will-change: auto;
+  }
+}
