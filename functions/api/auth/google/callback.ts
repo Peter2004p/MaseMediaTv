@@ -59,7 +59,7 @@ export const onRequestGet: PagesFunction<AuthEnv> = async ({ request, env }) => 
     const session = randomHex();
     await env.DB.prepare("INSERT INTO admin_sessions (id_hash,admin_id,expires_at) VALUES (?,?,datetime('now','+7 days'))").bind(await sha256(session),admin.id).run();
     if (nativeRequested) return completeNativeSignIn(session, "masetv_session", 604800);
-    const headers = new Headers({ Location: url.origin + "/#/home" });
+    const headers = new Headers({ Location: url.origin + "/admin-portal/" });
     headers.append("Set-Cookie","masetv_session="+session+"; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800");
     headers.append("Set-Cookie","masetv_oauth_state=; HttpOnly; Secure; SameSite=Lax; Path=/api/auth/google; Max-Age=0");
     headers.append("Set-Cookie","masetv_oauth_native=; HttpOnly; Secure; SameSite=Lax; Path=/api/auth/google/callback; Max-Age=0");
