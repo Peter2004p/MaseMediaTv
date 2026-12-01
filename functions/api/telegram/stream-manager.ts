@@ -123,6 +123,42 @@ export async function deliverVaultDownload(env: Env, chatId: string, rawToken: s
     throw error;
   }
 }
+
+/**
+ * Read-only emergency delivery path used when D1 token writes are unavailable.
+ * Only published assets with explicitly confirmed distribution rights can be sent.
+ * This function intentionally performs no D1 writes.
+ */
+export async function deliverVaultAssetDirect(env: Env, chatId: string, rawAssetId: string): Promise<"delivered"|"unavailable"|"failed"> {
+  const assetId = rawAssetId.toLowerCase();
+  if (!/^[0-9a-f-]{36}$/.test(assetId)) return "unavailable";
+  try {
+    const asset = await env.DB.prepare(`
+      SELECT a.vault_chat_id,a.vault_message_id,a.title,a.media_kind,a.season,a.episode,a.quality,
+        COALESCE(t.name,a.title) AS catalog_title
+      FROM telegram_media_assets a LEFT JOIN titles t ON t.id=a.title_id
+      WHERE a.id=? AND a.status='published' AND a.rights_confirmed=1
+    `).bind(assetId).first<{
+      vault_chat_id:string;vault_message_id:number;title:string;media_kind:string;
+      season:number;episode:number;quality:string;catalog_title:string
+    }>();
+    if (!asset?.vault_chat_id || !asset.vault_message_id) return "unavailable";
+    const title = String(asset.catalog_title || asset.title || "MaseNet media").trim();
+    const episode = asset.media_kind === "drama" && Number(asset.episode) > 0
+      ? "Episode " + Number(asset.episode) + (Number(asset.season) > 1 ? " • Season " + Number(asset.season) : "") : "";
+    const caption = [title, episode, asset.quality ? "(" + asset.quality + " ⚙)" : "", "By: @MaseMediaTv 🚀"]
+      .filter(Boolean).join("\n\n").slice(0,1024);
+    await telegram(env, "copyMessage", {
+      chat_id:chatId, from_chat_id:asset.vault_chat_id, message_id:asset.vault_message_id, caption
+    });
+    return "delivered";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error || "Unknown error");
+    console.error("MaseNet direct vault delivery failed:", message.replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]").slice(0,200));
+    return "failed";
+  }
+}
+
 const parseStream = (raw: string): ParsedStream | null => {
   let url: URL;
   try { url = new URL(raw); } catch { return null; }
