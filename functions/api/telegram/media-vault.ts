@@ -52,13 +52,17 @@ const reply = (env: Env, chatId: string | number, text: string, markup?: unknown
   telegram(env, "sendMessage", { chat_id: chatId, text, ...(markup ? { reply_markup: markup } : {}) });
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+  let webhookStage = "request_parse";
+  try {
   const secret = String(env.MASE_STREAM_BOT_WEBHOOK_SECRET || "").trim();
   if (!secret) return json({ ok: false, error: "Media Vault encryption is not configured." }, 503);
   if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== secret) return json({ ok: false }, 401);
+  webhookStage = "request_parse";
   const update = await request.json().catch(() => ({})) as { update_id?: number; message?: TgMessage };
   const msg = update.message;
   // User download deep links must remain available even if owner-upload
   // configuration cannot be decrypted. Prefer encrypted config, then runtime token.
+  webhookStage = "config_load";
   const config = await loadMediaVaultConfig(env.DB, secret).catch((error) => {
     console.error("MaseNet Media Vault config lookup failed:", error instanceof Error ? error.message : "unknown error");
     return null;
@@ -68,6 +72,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const incomingText = String(msg?.text || "").trim();
   const downloadStart = incomingText.match(/^\/start(?:@\w+)?\s+dl_([a-f0-9]{48})$/i);
   if (msg?.chat?.type === "private" && msg.chat?.id && downloadStart) {
+    webhookStage = "download_delivery";
     if (!runtimeToken) {
       console.error("MaseNet download command received but no Stream Manager bot token is available.");
       return json({ ok: false, error: "Download bot token is not configured." }, 503);
@@ -95,6 +100,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       String(msg.from?.id || "") !== adminId || String(msg.chat?.id || "") !== adminId) {
     return json({ ok: true, ignored: true });
   }
+  webhookStage = "ensure_media_tables";
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_assets (
     id TEXT PRIMARY KEY, title_id TEXT, media_kind TEXT NOT NULL, title TEXT NOT NULL,
     release_year INTEGER, season INTEGER NOT NULL DEFAULT 0, episode INTEGER NOT NULL DEFAULT 0,
@@ -109,6 +115,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_updates (
     update_id INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT(datetime('now'))
   )`).run();
+  webhookStage = "deduplicate_update";
   const updateId = Number.isSafeInteger(update.update_id) ? Number(update.update_id) : null;
   if (updateId !== null) {
     const prior = await env.DB.prepare("SELECT id FROM telegram_media_assets WHERE source_update_id=?").bind(updateId).first<{id:string}>();
@@ -116,6 +123,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
   const incoming = msg.video || msg.document;
   if (!incoming?.file_id || !msg.message_id) {
+    webhookStage = "send_admin_welcome";
     await reply(runtimeEnv, adminId, "🎬 MaseNet Media Vault is ready. Send a video or document file here. I will store it in the private vault and organise its metadata.\n\nBest filename format: Title (2026) S01E02 1080p x265.mkv\nFor a movie, omit SxxExx. You can add a caption with Title:, Type:, and Language:.");
     return json({ ok: true, help: true });
   }
@@ -152,6 +160,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
   }
   let copied: { message_id?: number };
+  webhookStage = "copy_to_private_vault";
   try {
     copied = await telegram(runtimeEnv, "copyMessage", {
       chat_id: vaultChatId, from_chat_id: adminId, message_id: msg.message_id,
@@ -174,6 +183,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       copied.message_id, String(incoming.file_unique_id || ""), updateId).run();
   const category = meta.kind === "movie" ? "🎞 MOVIE" : "📺 DRAMA EPISODE";
   const episode = meta.kind === "drama" ? "\nEpisode: S" + String(meta.season).padStart(2,"0") + "E" + String(meta.episode).padStart(2,"0") : "";
+  webhookStage = "send_upload_confirmation";
   await reply(runtimeEnv, adminId,
     "✅ STORED IN PRIVATE TELEGRAM VAULT\n\n" + category + "\nTitle: " + meta.title +
     (meta.year ? "\nYear: " + meta.year : "") + episode + "\nQuality: " + meta.quality +
@@ -181,4 +191,25 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     "\n\nStatus: STAGED — not yet visible to MaseNet users.\nVault ID: " + id +
     "\n\nThe file is safely referenced by its private Telegram message. Website publishing and public-bot delivery remain disabled until the title is approved and rights are confirmed.");
   return json({ ok: true, stored: true, mediaId: id, status: "staged" });
+  } catch (error) {
+    const raw = error instanceof Error ? error.message : String(error || "Unknown error");
+    const safeMessage = raw.replace(/bot\\d+:[A-Za-z0-9_-]+/g, "[redacted]").replace(/\\b-?\\d{7,}\\b/g, "[redacted]").slice(0, 240);
+    console.error("MaseNet Media Vault webhook failure", { stage: webhookStage, message: safeMessage });
+    try {
+      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        stage TEXT NOT NULL,
+        error_message TEXT NOT NULL,
+        token_hash_prefix TEXT NOT NULL DEFAULT '',
+        media_asset_id TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT(datetime('now'))
+      )`).run();
+      await env.DB.prepare(`INSERT INTO telegram_media_delivery_diagnostics
+        (stage,error_message,token_hash_prefix,media_asset_id) VALUES (?,?,?,?)`)
+        .bind("webhook:" + webhookStage, safeMessage, "", "").run();
+    } catch (diagnosticError) {
+      console.error("MaseNet Media Vault webhook diagnostic write failed:", diagnosticError instanceof Error ? diagnosticError.message : "unknown error");
+    }
+    return json({ ok: false, error: "Media Vault webhook handler failed.", stage: webhookStage }, 500);
+  }
 };
