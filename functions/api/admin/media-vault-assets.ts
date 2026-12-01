@@ -5,7 +5,7 @@ interface Env extends AuthEnv {}
 export const onRequestGet: PagesFunction<Env> = async ({request,env}) => {
   const gate=await requireOwner(request,env); if(gate.response) return gate.response;
   const rows=await env.DB.prepare(
-    "SELECT id,title_id,title,media_kind,release_year,season,episode,episode_title,quality,codec,language,file_name,file_size,status,rights_confirmed,created_at FROM telegram_media_assets ORDER BY created_at DESC LIMIT 300"
+    "SELECT id,title_id,title,media_kind,release_year,season,episode,episode_title,quality,codec,language,file_name,file_size,status,rights_confirmed,created_at FROM telegram_media_assets ORDER BY created_at DESC"
   ).all();
   return json({ok:true,assets:rows.results||[]});
 };
