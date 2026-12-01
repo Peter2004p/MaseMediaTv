@@ -2,6 +2,8 @@ import { Env, json, sha256 } from "../_shared";
 type AuthEnv = Env & { GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string };
 const randomHex = () => { const b = new Uint8Array(32); crypto.getRandomValues(b); return [...b].map(x => x.toString(16).padStart(2,"0")).join(""); };
 export const onRequestGet: PagesFunction<AuthEnv> = async ({ request, env }) => {
+  let stage = "callback_start";
+  try {
   const url = new URL(request.url);
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return json({ error: "Google sign-in is not configured." }, 503);
   const code = url.searchParams.get("code"), state = url.searchParams.get("state");
@@ -21,20 +23,24 @@ export const onRequestGet: PagesFunction<AuthEnv> = async ({ request, env }) => 
     return new Response(null, { status: 302, headers });
   };
 
+  stage = "google_token_exchange";
   const tokenRes = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: redirectUri, grant_type: "authorization_code" }) });
   if (!tokenRes.ok) return json({ error: "Google sign-in could not be completed." }, 401);
   const tokenData = await tokenRes.json() as { access_token?: string };
   if (!tokenData.access_token) return json({ error: "Google did not provide a sign-in token." }, 401);
+  stage = "google_profile_lookup";
   const profileRes = await fetch("https://www.googleapis.com/oauth2/v2/userinfo", { headers: { Authorization: "Bearer " + tokenData.access_token } });
   if (!profileRes.ok) return json({ error: "Google account could not be verified." }, 401);
   const profile = await profileRes.json() as { email?: string; verified_email?: boolean; name?: string; picture?: string };
   const email = (profile.email || "").toLowerCase();
   if (!profile.verified_email || !email) return json({ error: "Google could not verify this email address." }, 401);
+  stage = "admin_role_lookup";
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS admin_roles (email TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('owner','bulk')), created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
   const ownerEmail = (env.ADMIN_EMAIL || "pb5089780@gmail.com").trim().toLowerCase();
   await env.DB.prepare("INSERT INTO admin_roles (email,role) VALUES (?,'owner') ON CONFLICT(email) DO UPDATE SET role='owner'").bind(ownerEmail).run();
   const roleRow = await env.DB.prepare("SELECT role FROM admin_roles WHERE lower(email)=?").bind(email).first<{role:"owner"|"bulk"}>();
   if (roleRow) {
+    stage = "admin_session_create";
     const adminId = await sha256("masetv-google-admin:" + email);
     await env.DB.prepare("INSERT INTO admins (id,email) VALUES (?,?) ON CONFLICT(email) DO NOTHING").bind(adminId,email).run();
     const admin = await env.DB.prepare("SELECT id FROM admins WHERE email=?").bind(email).first<{id:string}>();
@@ -48,6 +54,7 @@ export const onRequestGet: PagesFunction<AuthEnv> = async ({ request, env }) => 
     headers.append("Set-Cookie","masetv_oauth_native=; HttpOnly; Secure; SameSite=Lax; Path=/api/auth/google/callback; Max-Age=0");
     return new Response(null,{status:302,headers});
   }
+  stage = "site_user_session_create";
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS site_users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '', picture TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT 'google', created_at TEXT NOT NULL DEFAULT (datetime('now')), last_login_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS site_user_sessions (id_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES site_users(id) ON DELETE CASCADE, expires_at TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
   const userId = await sha256("masetv-user-google:" + email);
@@ -62,4 +69,9 @@ export const onRequestGet: PagesFunction<AuthEnv> = async ({ request, env }) => 
   headers.append("Set-Cookie","masetv_oauth_state=; HttpOnly; Secure; SameSite=Lax; Path=/api/auth/google; Max-Age=0");
   headers.append("Set-Cookie","masetv_oauth_native=; HttpOnly; Secure; SameSite=Lax; Path=/api/auth/google/callback; Max-Age=0");
   return new Response(null,{status:302,headers});
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error("MaseNet Google sign-in callback failed", { stage, message: message.slice(0, 240) });
+    return json({ error: "MaseNet could not complete sign-in. Please retry shortly.", code: "OWNER_SIGNIN_CALLBACK_FAILED", stage }, 500);
+  }
 };
