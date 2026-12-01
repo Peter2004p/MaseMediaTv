@@ -233,6 +233,74 @@ async function saveTelegramConversationTurn(env: Env, chatId: string, userText: 
   await env.DB.prepare("DELETE FROM telegram_ai_memory WHERE chat_id=? AND id NOT IN (SELECT id FROM telegram_ai_memory WHERE chat_id=? ORDER BY id DESC LIMIT 40)").bind(chatId,chatId).run();
   await env.DB.prepare("DELETE FROM telegram_ai_memory WHERE created_at < datetime('now','-30 days')").run();
 }
+type SupportHandoffResult = "not_needed" | "notified" | "duplicate" | "unavailable" | "failed";
+
+async function notifyOwnerOfSupportIssue(env: Env, chatId: string, chat: any, issueText: string): Promise<Exclude<SupportHandoffResult,"not_needed">> {
+  const ownerChatId = String(env.ADMIN_TELEGRAM_CHAT_ID || "").trim();
+  if (!ownerChatId || ownerChatId === chatId || !telegramBotToken(env)) return "unavailable";
+  const normalized = issueText.normalize("NFKC").toLowerCase().replace(/https?:\/\/\S+/g, " ").replace(/\s+/g, " ").trim().slice(0, 700);
+  if (!normalized) return "failed";
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
+  const issueHash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const windowBucket = Math.floor(Date.now() / 1800000);
+  try {
+    await env.DB.prepare(\`CREATE TABLE IF NOT EXISTS telegram_support_escalations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      issue_hash TEXT NOT NULL,
+      window_bucket INTEGER NOT NULL,
+      display_name TEXT,
+      username TEXT,
+      issue_summary TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      notified_at TEXT,
+      UNIQUE(chat_id, issue_hash, window_bucket)
+    )\`).run();
+    const displayName = [chat?.first_name, chat?.last_name].filter(Boolean).join(" ").slice(0, 100) || "Telegram user";
+    const username = String(chat?.username || "").replace(/^@/, "").slice(0, 64);
+    const safeSummary = String(issueText || "")
+      .replace(/\b(password|passcode|otp|verification code|api key|secret)\b\s*[:=]?\s*\S+/gi, "$1: [redacted]")
+      .replace(/dl_[a-f0-9]{48}/gi, "[download token redacted]")
+      .replace(/https?:\/\/\S+/gi, "[link omitted]")
+      .replace(/[\r\n\t]+/g, " ")
+      .slice(0, 600);
+    const inserted = await env.DB.prepare(\`INSERT OR IGNORE INTO telegram_support_escalations
+      (chat_id,issue_hash,window_bucket,display_name,username,issue_summary,status)
+      VALUES (?,?,?,?,?,?,'pending') RETURNING id\`)
+      .bind(chatId, issueHash, windowBucket, displayName, username || null, safeSummary).first<{id:number}>();
+    if (!inserted?.id) return "duplicate";
+    const notification = [
+      "🛟 MaseNet support handoff",
+      "A user needs help with a MaseNet issue.",
+      "Name: " + displayName,
+      "Telegram: " + (username ? "@" + username : "not set"),
+      "Chat ID: " + chatId,
+      "Issue: " + safeSummary,
+      "Escalation ID: #" + inserted.id
+    ].join("\n");
+    try {
+      await sendMessage(env, ownerChatId, notification);
+      await env.DB.prepare("UPDATE telegram_support_escalations SET status='notified',notified_at=datetime('now') WHERE id=?").bind(inserted.id).run();
+      return "notified";
+    } catch (error) {
+      await env.DB.prepare("DELETE FROM telegram_support_escalations WHERE id=?").bind(inserted.id).run().catch(() => {});
+      console.error("MaseNet support owner notification failed:", error instanceof Error ? error.message : "unknown error");
+      return "failed";
+    }
+  } catch (error) {
+    console.error("MaseNet support escalation could not be recorded:", error instanceof Error ? error.message : "unknown error");
+    return "failed";
+  }
+}
+
+function needsHumanSupportHandoff(message: string): boolean {
+  const explicitRequest = /\b(?:human|real person|live agent|support agent|talk to (?:someone|a person|the owner|admin)|contact (?:support|the owner|admin)|escalate|tell the owner|notify the owner|report this issue)\b/i.test(message);
+  const repeatedProblem = /\b(?:still|again|same issue|not fixed|doesn.t work|not working|failed|failure|can.t|cannot|tried everything)\b/i.test(message) &&
+    /\b(?:download|file|telegram|bot|mini app|subtitle|login|verification|account|playback|episode)\b/i.test(message);
+  return explicitRequest || repeatedProblem;
+}
+
 async function clearTelegramConversationMemory(env: Env, chatId: string) {
   await ensureTelegramConversationMemory(env);
   await env.DB.prepare("DELETE FROM telegram_ai_memory WHERE chat_id=?").bind(chatId).run();
@@ -720,6 +788,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     } else if (/^\/forget(?:@\w+)?$/i.test(text)) {
       await clearTelegramConversationMemory(env, chatId);
       await sendMessage(env, chatId, "Your saved MaseNet chat memory has been cleared. I’ll start fresh from here.", keyboard);
+    } else if (/^\/support(?:@\w+)?$/i.test(text)) {
+      await sendMessage(env, chatId, "🛟 MaseNet support\n\nTell me what went wrong, including the title or episode and the exact error if you can. I’ll try to help first; if you’re still stuck or ask for a person, I’ll send a short issue summary to the support owner. Please don’t send passwords, login codes, or payment details.", keyboard);
     } else if (/^\/privacy(?:@\w+)?$/i.test(text)) {
       await sendMessage(env, chatId, "MaseNet privacy 🔐\n\nThe bot stores your Telegram chat ID and display name for optional alerts, plus recent chat messages so the assistant can remember context across visits. Conversation memory is kept for up to 30 days and limited to recent messages. Use /forget to clear it at any time. Do not send passwords, payment details, or private account credentials in chat.", keyboard);
     } else if (/^\/app(?:@\w+)?$/i.test(text)) {
@@ -822,7 +892,20 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
           ? "MaseNet AI research diagnostic: " + diagnostic.slice(0, 360) + "\n\nThe failure reason is shown only in the configured owner chat."
           : "Sorry, I couldn’t get a full answer just now. Please try again in a moment, or open the MaseNet Mini App using the button below.";
       }
-      const finalAnswer = voiceTranscript ? "🎙️ Voice note understood.\n\n" + answer : answer;
+      let finalAnswer = voiceTranscript ? "🎙️ Voice note understood.\n\n" + answer : answer;
+      let supportHandoff: SupportHandoffResult = "not_needed";
+      if (needsHumanSupportHandoff(text)) {
+        supportHandoff = await notifyOwnerOfSupportIssue(env, chatId, chat, text);
+        if (supportHandoff === "notified") {
+          finalAnswer += "\n\n🛟 I’ve sent a short summary of this issue to the MaseNet support owner. Please don’t send passwords or login codes.";
+        } else if (supportHandoff === "duplicate") {
+          finalAnswer += "\n\n🛟 I’ve already forwarded this same issue recently, so I haven’t sent a duplicate notification.";
+        } else if (supportHandoff === "unavailable") {
+          finalAnswer += "\n\nI can’t reach the support owner from this bot right now. Please try again later, and don’t share passwords or login codes.";
+        } else {
+          finalAnswer += "\n\nI couldn’t send the owner notification just now. Your message wasn’t confirmed as escalated; please try again later.";
+        }
+      }
       await saveTelegramConversationTurn(env, chatId, text, finalAnswer).catch((error) => console.error("Telegram conversation memory save failed:", error instanceof Error ? error.message : String(error)));
       const updated = await updateProgressMessage(env, chatId, progressMessageId, finalAnswer, keyboard);
       if (!updated) await sendMessage(env, chatId, finalAnswer, keyboard);
