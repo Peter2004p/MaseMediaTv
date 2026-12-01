@@ -30,7 +30,7 @@ const telegram = async (env: Env, method: string, payload: Record<string, unknow
   if (!response.ok || !result.ok) throw new Error(result.description || "Telegram API request failed.");
   return result;
 };
-async function deliverVaultDownload(env: Env, chatId: string, rawToken: string): Promise<"delivered"|"invalid"|"failed"> {
+export async function deliverVaultDownload(env: Env, chatId: string, rawToken: string): Promise<"delivered"|"invalid"|"failed"> {
   const token = rawToken.toLowerCase();
   if (!/^[a-f0-9]{48}$/.test(token)) return "invalid";
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
