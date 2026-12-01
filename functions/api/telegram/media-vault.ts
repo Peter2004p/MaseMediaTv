@@ -87,10 +87,36 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       await reply(runtimeEnv, msg.chat.id, deliveryReply);
       return json({ ok: true, vaultDelivery: delivery });
     } catch (error) {
-      console.error("MaseNet Telegram vault delivery handler failed:", error instanceof Error ? error.message : "unknown error");
-      await reply(runtimeEnv, msg.chat.id, "MaseNet couldn't complete this download right now. Please return to the website and request a fresh link.")
-        .catch((replyError) => console.error("MaseNet download failure reply failed:", replyError instanceof Error ? replyError.message : "unknown error"));
-      return json({ ok: false, vaultDelivery: "error" }, 500);
+      const raw = error instanceof Error ? error.message : String(error || "Unknown error");
+      const safeMessage = raw.replace(/bot\\d+:[A-Za-z0-9_-]+/g, "[redacted]").replace(/\\b-?\\d{7,}\\b/g, "[redacted]").slice(0, 240);
+      console.error("MaseNet Telegram vault delivery handler failed:", safeMessage);
+      let failureReplySent = false;
+      try {
+        await reply(runtimeEnv, msg.chat.id, "MaseNet couldn't complete this download right now. Please return to the website and request a fresh link.");
+        failureReplySent = true;
+      } catch (replyError) {
+        const replyMessage = replyError instanceof Error ? replyError.message : "unknown error";
+        console.error("MaseNet download failure reply failed:", replyMessage.replace(/bot\\d+:[A-Za-z0-9_-]+/g, "[redacted]").replace(/\\b-?\\d{7,}\\b/g, "[redacted]").slice(0, 160));
+      }
+      try {
+        await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          stage TEXT NOT NULL,
+          error_message TEXT NOT NULL,
+          token_hash_prefix TEXT NOT NULL DEFAULT '',
+          media_asset_id TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT(datetime('now'))
+        )`).run();
+        await env.DB.prepare(`INSERT INTO telegram_media_delivery_diagnostics
+          (stage,error_message,token_hash_prefix,media_asset_id) VALUES (?,?,?,?)`)
+          .bind("webhook:download_delivery", safeMessage, "", "").run();
+      } catch (diagnosticError) {
+        const diagnosticMessage = diagnosticError instanceof Error ? diagnosticError.message : "unknown error";
+        console.error("MaseNet download diagnostic write failed:", diagnosticMessage.slice(0, 160));
+      }
+      // Once Telegram has received the failure notice, acknowledge this update.
+      // Otherwise Telegram retries the same failed command and blocks newer updates.
+      return json({ ok: failureReplySent, vaultDelivery: "error", acknowledged: failureReplySent }, failureReplySent ? 200 : 500);
     }
   }
   if (!config) return json({ ok: false, error: "Media Vault manager bot setup is incomplete." }, 503);
