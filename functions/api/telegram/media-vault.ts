@@ -65,7 +65,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   // The same Telegram bot receives both owner uploads and user download deep links.
   // Handle download tokens before the owner-only upload gate.
   const incomingText = String(msg?.text || "").trim();
-  const downloadStart = incomingText.match(/^\\/start(?:@\\w+)?\\s+dl_([a-f0-9]{48})$/i);
+  const downloadStart = incomingText.match(/^\/start(?:@\w+)?\s+dl_([a-f0-9]{48})$/i);
   if (msg?.chat?.type === "private" && msg.chat?.id && downloadStart) {
     const delivery = await deliverVaultDownload(runtimeEnv, String(msg.chat.id), downloadStart[1]);
     const deliveryReply = delivery === "delivered"
