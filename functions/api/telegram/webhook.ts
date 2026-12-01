@@ -730,7 +730,7 @@ async function handleVerificationCallback(env: Env, callback: any) {
   return json({ ok: true, membership: result.membership, accessGranted: result.allowed });
 }
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+const handleTelegramWebhook: PagesFunction<Env> = async ({ request, env }) => {
   const botToken = telegramBotToken(env);
   const webhookSecret = telegramWebhookSecret(env);
   if (!botToken || !webhookSecret) return json({ error: "Telegram webhook secrets are not configured." }, 503);
@@ -1039,3 +1039,16 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   return json({ ok: true });
 };
 export const onRequestGet: PagesFunction<Env> = async () => json({ service: "MaseNet Telegram webhook", configured: true, method: "POST" });
+
+// Keep Telegram's retry semantics for transient failures, but make otherwise
+// uncaught handler failures visible in Worker logs without exposing update bodies,
+// chat contents, bot tokens, or webhook secrets.
+export const onRequestPost: PagesFunction<Env> = async (context) => {
+  try {
+    return await handleTelegramWebhook(context);
+  } catch (error) {
+    const diagnostic = error instanceof Error ? error.message : String(error);
+    console.error("MaseNet Telegram webhook unhandled failure:", diagnostic.slice(0, 500));
+    return json({ ok: false, error: "Webhook processing failed; Telegram may retry this update." }, 500);
+  }
+};
