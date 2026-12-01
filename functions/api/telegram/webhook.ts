@@ -783,7 +783,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       await env.DB.prepare("INSERT INTO telegram_subscribers (chat_id,chat_type,title,active,updated_at) VALUES (?,'private',?,1,datetime('now')) ON CONFLICT(chat_id) DO UPDATE SET active=1,title=excluded.title,updated_at=datetime('now')").bind(chatId,title).run();
       await sendMessage(env, chatId, "Movie and episode alerts are now on.");
     } else if (/^\/(?:help|menu)(?:@\w+)?$/i.test(text)) {
-      await sendMessage(env, chatId, "MaseNet Bot menu 🎬\n\n• Chat normally: ask a question or say “hey AI”\n• /app — open the Mini App\n• /notifications_off — pause new-title alerts\n• /notifications_on — enable new-title alerts\n• /privacy — learn what the bot stores\n• /forget — clear your saved chat memory\n• /help — show this menu", keyboard);
+      await sendMessage(env, chatId, "MaseNet Bot menu 🎬\n\n• Chat normally: ask a question or say “hey AI”\n• /app — open the Mini App\n• /notifications_off — pause new-title alerts\n• /notifications_on — enable new-title alerts\n• /privacy — learn what the bot stores\n• /myid — show your Telegram chat ID for owner setup\n• /forget — clear your saved chat memory\n• /help — show this menu", keyboard);
     } else if (/^\/verify(?:@\w+)?$/i.test(text)) {
       // Membership in both official Telegram channels is the only access requirement.
       const current = await getRequiredChannelMemberships(env, chatId);
@@ -795,6 +795,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     } else if (/^\/forget(?:@\w+)?$/i.test(text)) {
       await clearTelegramConversationMemory(env, chatId);
       await sendMessage(env, chatId, "Your saved MaseNet chat memory has been cleared. I’ll start fresh from here.", keyboard);
+    } else if (/^\/myid(?:@\w+)?$/i.test(text)) {
+      await sendMessage(env, chatId, "Your Telegram chat ID is: " + String(chatId) + "\n\nIf you are the MaseNet owner, add this number as ADMIN_TELEGRAM_CHAT_ID in the Cloudflare Pages production environment variables, then redeploy. Never share your bot token.", keyboard);
     } else if (/^\/support(?:@\w+)?$/i.test(text)) {
       await sendMessage(env, chatId, "🛟 MaseNet support\n\nTell me what went wrong, including the title or episode and the exact error if you can. I’ll try to help first; if you’re still stuck or ask for a person, I’ll send a short issue summary to the support owner. Please don’t send passwords, login codes, or payment details.", keyboard);
     } else if (/^\/privacy(?:@\w+)?$/i.test(text)) {
@@ -815,7 +817,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         ? "🛟 I’ve forwarded your download/file problem to the MaseNet support owner. Please reply with the drama title, episode and exact error so the owner can investigate. Don’t send passwords or login codes."
         : handoff === "duplicate"
           ? "🛟 This same problem was already forwarded recently, so I haven’t sent another notification. Please reply with the drama title, episode and exact error if you haven’t shared them yet."
-          : "🛟 I received your support report, but I couldn’t confirm that the owner was notified. Please include the drama title, episode and exact error, then try again later. Don’t send passwords or login codes.";
+          : handoff === "unavailable"
+          ? "🛟 I received your report, but owner notifications are not configured for this bot yet. Please contact MaseNet support through the website while the owner connection is set up."
+          : "🛟 I received your report, but Telegram did not accept the owner notification. The owner should open @MaseTv_Bot once and verify the ADMIN_TELEGRAM_CHAT_ID setting. Please try again later. Don’t send passwords or login codes.";
       await sendMessage(env, chatId, supportReply);
       return json({ ok: true, supportReport: true, ownerNotification: handoff });
     } else if (text && !text.startsWith("/")) {
