@@ -48,6 +48,31 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     checks.vaultDatabase = { reachable: false };
   }
 
+  const runtimeToken = String(env.MASE_STREAM_BOT_TOKEN || "").trim();
+  const savedUsername = String(config?.botUsername || "").replace(/^@/, "").toLowerCase();
+  if (runtimeToken) {
+    try {
+      const runtimeResponse = await fetch("https://api.telegram.org/bot" + runtimeToken + "/getMe");
+      const runtimeData = await runtimeResponse.json().catch(() => ({})) as {
+        ok?: boolean; description?: string; result?: Record<string, unknown>;
+      };
+      if (!runtimeResponse.ok || !runtimeData.ok) throw new Error(runtimeData.description || "Telegram getMe failed.");
+      const runtimeUsername = String(runtimeData.result?.username || "");
+      checks.runtimeBotIdentity = {
+        reachable: true,
+        username: runtimeUsername,
+        matchesSavedBot: savedUsername ? runtimeUsername.replace(/^@/, "").toLowerCase() === savedUsername : null
+      };
+    } catch (error) {
+      checks.runtimeBotIdentity = {
+        reachable: false,
+        reason: (error instanceof Error ? error.message : "Telegram getMe failed.").slice(0, 160)
+      };
+    }
+  } else {
+    checks.runtimeBotIdentity = { reachable: false, reason: "Runtime bot token is not configured." };
+  }
+
   const token = String(config?.token || env.MASE_STREAM_BOT_TOKEN || "").trim();
   if (!token) {
     checks.telegramBot = { reachable: false, reason: "No usable bot token is configured." };
