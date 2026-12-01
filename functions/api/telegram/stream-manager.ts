@@ -35,8 +35,8 @@ const recordVaultDeliveryFailure = async (
 ) => {
   const raw = error instanceof Error ? error.message : String(error || "Unknown error");
   const safeMessage = raw
-    .replace(/bot\\d+:[A-Za-z0-9_-]+/g, "[redacted]")
-    .replace(/\\b-?\\d{7,}\\b/g, "[redacted]")
+    .replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]")
+    .replace(/\b-?\d{7,}\b/g, "[redacted]")
     .slice(0, 240);
   console.error("MaseNet vault delivery failure", { stage, message: safeMessage });
   try {
