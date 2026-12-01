@@ -42,7 +42,9 @@ export const saveMediaVaultConfig = async (db: D1Database, secret: string, confi
 };
 
 export const loadMediaVaultConfig = async (db: D1Database, secret: string): Promise<MediaVaultConfig | null> => {
-  await ensureMediaVaultConfigTable(db);
+  // Loading configuration is a read-only operation. Table creation belongs
+  // to the explicit save/setup path; doing DDL on every webhook request
+  // consumes D1 write quota and can break even simple /start replies.
   const row = await db.prepare("SELECT ciphertext,iv FROM telegram_media_vault_config WHERE id=1")
     .first<{ ciphertext: string; iv: string }>();
   if (!row?.ciphertext || !row.iv) return null;
