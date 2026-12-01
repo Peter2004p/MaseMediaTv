@@ -13,37 +13,43 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: En
 };
 
 export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
-  const gate = await requireOwner(request, env);
-  if (gate.response) return gate.response;
-  const origin = request.headers.get("Origin");
-  if (!origin || origin !== new URL(request.url).origin) return json({ ok: false, error: "Same-origin confirmation is required." }, 403);
-
-  const secret = String(env.MASE_STREAM_BOT_WEBHOOK_SECRET || "").trim();
-  if (!secret) return json({ ok: false, error: "The Media Vault encryption secret is missing from Cloudflare Production." }, 503);
-  if (!/^[A-Za-z0-9_-]{1,256}$/.test(secret)) return json({ ok: false, error: "The configured webhook secret contains unsupported characters." }, 500);
-
-  const config = await loadMediaVaultConfig(env.DB, secret);
-  if (!config) return json({ ok: false, error: "Media Vault bot setup is incomplete. Reconnect and verify the manager bot in Media Vault settings first." }, 503);
-  const webhookUrl = new URL("/api/telegram/media-vault", origin).toString();
-
-  const callTelegram = async (method: string, payload?: Record<string, unknown>) => {
-    const response = await fetch("https://api.telegram.org/bot" + config.token + "/" + method, {
-      method: payload ? "POST" : "GET",
-      headers: payload ? { "Content-Type": "application/json" } : undefined,
-      body: payload ? JSON.stringify(payload) : undefined
-    });
-    const data = await response.json().catch(() => ({})) as { ok?: boolean; description?: string; result?: Record<string, unknown> };
-    if (!response.ok || !data.ok) throw new Error(data.description || "Telegram API request failed.");
-    return data.result || {};
-  };
-
+  let stage = "owner_authentication";
   try {
+    const gate = await requireOwner(request, env);
+    if (gate.response) return gate.response;
+    stage = "origin_check";
+    const origin = request.headers.get("Origin");
+    if (!origin || origin !== new URL(request.url).origin) return json({ ok: false, error: "Same-origin confirmation is required." }, 403);
+
+    stage = "secret_validation";
+    const secret = String(env.MASE_STREAM_BOT_WEBHOOK_SECRET || "").trim();
+    if (!secret) return json({ ok: false, error: "The Media Vault encryption secret is missing from Cloudflare Production." }, 503);
+    if (!/^[A-Za-z0-9_-]{1,256}$/.test(secret)) return json({ ok: false, error: "The configured webhook secret contains unsupported characters." }, 500);
+
+    stage = "load_saved_bot_config";
+    const config = await loadMediaVaultConfig(env.DB, secret);
+    if (!config) return json({ ok: false, error: "Media Vault bot setup is incomplete. Reconnect and verify the manager bot in Media Vault settings first." }, 503);
+    const webhookUrl = new URL("/api/telegram/media-vault", origin).toString();
+
+    const callTelegram = async (method: string, payload?: Record<string, unknown>) => {
+      const response = await fetch("https://api.telegram.org/bot" + config.token + "/" + method, {
+        method: payload ? "POST" : "GET",
+        headers: payload ? { "Content-Type": "application/json" } : undefined,
+        body: payload ? JSON.stringify(payload) : undefined
+      });
+      const data = await response.json().catch(() => ({})) as { ok?: boolean; description?: string; result?: Record<string, unknown> };
+      if (!response.ok || !data.ok) throw new Error(data.description || "Telegram API request failed.");
+      return data.result || {};
+    };
+
+    stage = "telegram_set_webhook";
     await callTelegram("setWebhook", {
       url: webhookUrl,
       secret_token: secret,
       allowed_updates: ["message"],
       drop_pending_updates: false
     });
+    stage = "telegram_verify_webhook";
     const info = await callTelegram("getWebhookInfo");
     if (String(info.url || "") !== webhookUrl) {
       return json({ ok: false, error: "Telegram accepted registration, but the Media Vault webhook URL did not verify. Please retry." }, 502);
@@ -57,6 +63,9 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
       lastErrorMessage: info.last_error_message || null
     });
   } catch (error) {
-    return json({ ok: false, error: error instanceof Error ? error.message : "Could not register the Media Vault upload webhook." }, 502);
+    const raw = error instanceof Error ? error.message : String(error || "Unknown error");
+    const safeMessage = raw.replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]").replace(/\b-?\d{7,}\b/g, "[redacted]").slice(0, 220);
+    console.error("MaseNet Media Vault webhook registration failed", { stage, message: safeMessage });
+    return json({ ok: false, error: "Webhook registration failed safely.", stage }, 500);
   }
 };
