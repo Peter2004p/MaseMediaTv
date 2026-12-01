@@ -25,7 +25,7 @@ jobs:
           BASE_URL: https://masetv-cloudflare-migration.pages.dev
         run: |
           node --input-type=module <<'NODE'
-          const base = process.env.BASE_URL.replace(/\\/$/, "");
+          const base = process.env.BASE_URL.endsWith("/") ? process.env.BASE_URL.slice(0, -1) : process.env.BASE_URL;
           const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
           let lastError = "No attempt made";
 
