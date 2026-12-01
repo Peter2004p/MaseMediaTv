@@ -296,11 +296,12 @@ async function notifyOwnerOfSupportIssue(env: Env, chatId: string, chat: any, is
   }
 }
 
-function needsHumanSupportHandoff(message: string): boolean {
+function needsHumanSupportHandoff(message: string, assistantAnswer = ""): boolean {
   const explicitRequest = /\b(?:human|real person|live agent|support agent|talk to (?:someone|a person|the owner|admin)|contact (?:support|the owner|admin)|escalate|tell the owner|notify the owner|report this issue)\b/i.test(message);
-  const repeatedProblem = /\b(?:still|again|same issue|not fixed|doesn.t work|not working|failed|failure|can.t|cannot|tried everything)\b/i.test(message) &&
-    /\b(?:download|file|telegram|bot|mini app|subtitle|login|verification|account|playback|episode)\b/i.test(message);
-  return explicitRequest || repeatedProblem;
+  const supportTopic = /\b(?:download|file|telegram|bot|mini app|subtitle|login|verification|account|playback|episode)\b/i.test(message);
+  const repeatedProblem = /\b(?:still|again|same issue|not fixed|doesn.t work|not working|failed|failure|can.t|cannot|not giv(?:e|ing)|didn.t (?:send|deliver)|doesn.t (?:send|deliver)|no file|tried everything)\b/i.test(message) && supportTopic;
+  const assistantCouldNotResolve = /\b(?:couldn.t get a full answer|couldn.t verify|could not verify|unable to help|can.t resolve|please try again later)\b/i.test(assistantAnswer);
+  return explicitRequest || repeatedProblem || (supportTopic && assistantCouldNotResolve);
 }
 
 async function clearTelegramConversationMemory(env: Env, chatId: string) {
@@ -896,7 +897,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       }
       let finalAnswer = voiceTranscript ? "🎙️ Voice note understood.\n\n" + answer : answer;
       let supportHandoff: SupportHandoffResult = "not_needed";
-      if (needsHumanSupportHandoff(text)) {
+      if (needsHumanSupportHandoff(text, answer)) {
         supportHandoff = await notifyOwnerOfSupportIssue(env, chatId, chat, text);
         if (supportHandoff === "notified") {
           finalAnswer += "\n\n🛟 I’ve sent a short summary of this issue to the MaseNet support owner. Please don’t send passwords or login codes.";
