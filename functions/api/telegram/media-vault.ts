@@ -1,5 +1,6 @@
 import { json } from "../auth/_shared";
 import { loadMediaVaultConfig } from "../admin/_media-vault-config";
+import { deliverVaultDownload } from "./stream-manager";
 
 interface Env {
   DB: D1Database;
@@ -61,6 +62,20 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const runtimeEnv: Env = { ...env, MASE_STREAM_BOT_TOKEN: config.token };
   const update = await request.json().catch(() => ({})) as { update_id?: number; message?: TgMessage };
   const msg = update.message;
+  // The same Telegram bot receives both owner uploads and user download deep links.
+  // Handle download tokens before the owner-only upload gate.
+  const incomingText = String(msg?.text || "").trim();
+  const downloadStart = incomingText.match(/^\\/start(?:@\\w+)?\\s+dl_([a-f0-9]{48})$/i);
+  if (msg?.chat?.type === "private" && msg.chat?.id && downloadStart) {
+    const delivery = await deliverVaultDownload(runtimeEnv, String(msg.chat.id), downloadStart[1]);
+    const deliveryReply = delivery === "delivered"
+      ? "✅ Your MaseNet file is ready. The published media has been delivered above."
+      : delivery === "invalid"
+        ? "This download link is invalid, expired, or already used. Return to MaseNet and request a fresh link."
+        : "I couldn't deliver this file just now. Please tap the download link again or request a fresh link from MaseNet.";
+    await reply(runtimeEnv, msg.chat.id, deliveryReply);
+    return json({ ok: true, vaultDelivery: delivery });
+  }
   if (!msg || String(msg.chat?.type || "") !== "private" ||
       String(msg.from?.id || "") !== adminId || String(msg.chat?.id || "") !== adminId) {
     return json({ ok: true, ignored: true });
