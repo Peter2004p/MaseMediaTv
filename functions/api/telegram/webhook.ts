@@ -212,7 +212,7 @@ async function deliverVaultAssetDirect(env: Env, chatId: string, rawAssetId: str
       ? "Episode " + Number(asset.episode) + (Number(asset.season) > 1 ? " • Season " + Number(asset.season) : "")
       : "";
     const caption = [title, episode, asset.quality ? "(" + asset.quality + " ⚙)" : "", "By: @MaseMediaTv 🚀"]
-      .filter(Boolean).join("\\n\\n").slice(0, 1024);
+      .filter(Boolean).join("\n\n").slice(0, 1024);
     await telegramCall(env, "copyMessage", {
       chat_id: chatId, from_chat_id: asset.vault_chat_id, message_id: asset.vault_message_id, caption
     });
@@ -220,7 +220,7 @@ async function deliverVaultAssetDirect(env: Env, chatId: string, rawAssetId: str
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error || "Unknown error");
     console.error("MaseNet @MaseTv_Bot direct vault delivery failed:",
-      message.replace(/bot\\d+:[A-Za-z0-9_-]+/g, "[redacted]").slice(0, 200));
+      message.replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]").slice(0, 200));
     return "failed";
   }
 }
