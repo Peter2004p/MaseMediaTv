@@ -109,8 +109,8 @@ export async function deliverVaultDownload(env: Env, chatId: string, rawToken: s
     }
     stage = "mark_token_used";
     await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at=?")
-      .bind(tokenHash, claimMarker).run().catch(error => {
-        void recordVaultDeliveryFailure(env, stage, error, tokenHash.slice(0,12), mediaAssetId);
+      .bind(tokenHash, claimMarker).run().catch(async error => {
+        await recordVaultDeliveryFailure(env, stage, error, tokenHash.slice(0,12), mediaAssetId);
       });
     stage = "delivery_log";
     await env.DB.prepare("INSERT INTO telegram_media_delivery_logs(media_asset_id,chat_id) VALUES (?,?)")
