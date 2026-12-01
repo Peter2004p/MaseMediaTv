@@ -195,6 +195,21 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
 async function deliverVaultAssetDirect(env: Env, chatId: string, rawAssetId: string): Promise<"delivered"|"unavailable"|"failed"> {
   const assetId = rawAssetId.toLowerCase();
   if (!/^[0-9a-f-]{36}$/.test(assetId)) return "unavailable";
+  // Never fall back to the Stream Manager token for public-user downloads.
+  const publicBotToken = String(env.TELEGRAM_BOT_TOKEN || "").trim();
+  if (!publicBotToken) return "failed";
+  const callPublicBot = async (method: string, payload?: Record<string, unknown>) => {
+    const response = await fetch("https://api.telegram.org/bot" + publicBotToken + "/" + method, {
+      method: payload ? "POST" : "GET",
+      headers: payload ? { "Content-Type": "application/json" } : undefined,
+      body: payload ? JSON.stringify(payload) : undefined
+    });
+    const data = await response.json().catch(() => ({})) as {
+      ok?: boolean; description?: string; result?: Record<string, unknown>
+    };
+    if (!response.ok || !data.ok) throw new Error(data.description || "Telegram " + method + " failed");
+    return data.result || {};
+  };
   try {
     const asset = await env.DB.prepare(
       `SELECT a.vault_chat_id,a.vault_message_id,a.title,a.media_kind,a.season,a.episode,a.quality,
@@ -207,13 +222,29 @@ async function deliverVaultAssetDirect(env: Env, chatId: string, rawAssetId: str
       season:number;episode:number;quality:string;catalog_title:string
     }>();
     if (!asset?.vault_chat_id || !asset.vault_message_id) return "unavailable";
+
+    // Verify this is the intended public bot and that it can read the private vault
+    // before attempting delivery. The Stream Manager credential is never substituted.
+    const me = await callPublicBot("getMe");
+    if (String(me.username || "").toLowerCase() !== "masetv_bot" || !me.id) {
+      throw new Error("Configured public Telegram bot identity does not match @MaseTv_Bot");
+    }
+    const membership = await callPublicBot("getChatMember", {
+      chat_id: asset.vault_chat_id, user_id: Number(me.id)
+    });
+    const status = String(membership.status || "");
+    if (!(status === "creator" || status === "administrator" || status === "member" ||
+        (status === "restricted" && membership.is_member === true))) {
+      throw new Error("@MaseTv_Bot cannot access the private Media Vault chat");
+    }
+
     const title = String(asset.catalog_title || asset.title || "MaseNet media").trim();
     const episode = asset.media_kind === "drama" && Number(asset.episode) > 0
       ? "Episode " + Number(asset.episode) + (Number(asset.season) > 1 ? " • Season " + Number(asset.season) : "")
       : "";
     const caption = [title, episode, asset.quality ? "(" + asset.quality + " ⚙)" : "", "By: @MaseMediaTv 🚀"]
       .filter(Boolean).join("\n\n").slice(0, 1024);
-    await telegramCall(env, "copyMessage", {
+    await callPublicBot("copyMessage", {
       chat_id: chatId, from_chat_id: asset.vault_chat_id, message_id: asset.vault_message_id, caption
     });
     return "delivered";
