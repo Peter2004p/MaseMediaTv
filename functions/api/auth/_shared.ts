@@ -19,7 +19,14 @@ export const cookie = (request: Request, name: string) => {
 export async function ensureAdminRoles(env: Env) {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS admin_roles (email TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('owner','bulk')), created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
   const owner = ownerEmail(env);
-  await env.DB.prepare("INSERT INTO admin_roles (email,role) VALUES (?,'owner') ON CONFLICT(email) DO UPDATE SET role='owner'").bind(owner).run();
+  const existing = await env.DB.prepare("SELECT role FROM admin_roles WHERE lower(email)=?").bind(owner).first<{ role: AdminRole }>();
+  if (existing?.role !== "owner") {
+    if (existing) {
+      await env.DB.prepare("UPDATE admin_roles SET role='owner' WHERE lower(email)=?").bind(owner).run();
+    } else {
+      await env.DB.prepare("INSERT OR IGNORE INTO admin_roles (email,role) VALUES (?,'owner')").bind(owner).run();
+    }
+  }
   return owner;
 }
 export async function currentAdmin(request: Request, env: Env) {
