@@ -114,8 +114,8 @@ export async function deliverVaultDownload(env: Env, chatId: string, rawToken: s
       });
     stage = "delivery_log";
     await env.DB.prepare("INSERT INTO telegram_media_delivery_logs(media_asset_id,chat_id) VALUES (?,?)")
-      .bind(mediaAssetId, chatId).run().catch(error => {
-        void recordVaultDeliveryFailure(env, stage, error, tokenHash.slice(0,12), mediaAssetId);
+      .bind(mediaAssetId, chatId).run().catch(async error => {
+        await recordVaultDeliveryFailure(env, stage, error, tokenHash.slice(0,12), mediaAssetId);
       });
     return "delivered";
   } catch (error) {
