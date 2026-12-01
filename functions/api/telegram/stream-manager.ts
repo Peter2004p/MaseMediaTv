@@ -30,50 +30,98 @@ const telegram = async (env: Env, method: string, payload: Record<string, unknow
   if (!response.ok || !result.ok) throw new Error(result.description || "Telegram API request failed.");
   return result;
 };
+const recordVaultDeliveryFailure = async (
+  env: Env, stage: string, error: unknown, tokenHashPrefix: string, mediaAssetId: string
+) => {
+  const raw = error instanceof Error ? error.message : String(error || "Unknown error");
+  const safeMessage = raw
+    .replace(/bot\\d+:[A-Za-z0-9_-]+/g, "[redacted]")
+    .replace(/\\b-?\\d{7,}\\b/g, "[redacted]")
+    .slice(0, 240);
+  console.error("MaseNet vault delivery failure", { stage, message: safeMessage });
+  try {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      stage TEXT NOT NULL,
+      error_message TEXT NOT NULL,
+      token_hash_prefix TEXT NOT NULL DEFAULT '',
+      media_asset_id TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT(datetime('now'))
+    )`).run();
+    await env.DB.prepare(`INSERT INTO telegram_media_delivery_diagnostics
+      (stage,error_message,token_hash_prefix,media_asset_id) VALUES (?,?,?,?)`)
+      .bind(stage, safeMessage, tokenHashPrefix, mediaAssetId).run();
+  } catch (diagnosticError) {
+    console.error("MaseNet vault diagnostic persistence failed:", diagnosticError instanceof Error ? diagnosticError.message : "unknown error");
+  }
+};
+
 export async function deliverVaultDownload(env: Env, chatId: string, rawToken: string): Promise<"delivered"|"invalid"|"failed"> {
   const token = rawToken.toLowerCase();
   if (!/^[a-f0-9]{48}$/.test(token)) return "invalid";
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-  const tokenHash = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
-  const claimMarker = "processing:" + Math.floor(Date.now() / 1000);
-  const claim = await env.DB.prepare(`
-    UPDATE telegram_media_delivery_tokens SET used_at=?
-    WHERE token_hash=? AND expires_at>datetime('now')
-      AND (used_at IS NULL OR (substr(used_at,1,11)='processing:' AND CAST(substr(used_at,12) AS INTEGER)<unixepoch()-120))
-      AND media_asset_id IN (SELECT id FROM telegram_media_assets WHERE status='published' AND rights_confirmed=1)
-    RETURNING media_asset_id
-  `).bind(claimMarker, tokenHash).first<{media_asset_id:string}>();
-  if (!claim?.media_asset_id) return "invalid";
-  const release = async () => {
-    await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=NULL WHERE token_hash=? AND used_at=?")
-      .bind(tokenHash, claimMarker).run().catch(() => undefined);
-  };
-  const asset = await env.DB.prepare(`
-    SELECT a.vault_chat_id,a.vault_message_id,a.title,a.media_kind,a.season,a.episode,a.quality,
-      COALESCE(t.name,a.title) AS catalog_title
-    FROM telegram_media_assets a LEFT JOIN titles t ON t.id=a.title_id
-    WHERE a.id=? AND a.status='published' AND a.rights_confirmed=1
-  `).bind(claim.media_asset_id).first<{
-    vault_chat_id:string;vault_message_id:number;title:string;media_kind:string;
-    season:number;episode:number;quality:string;catalog_title:string
-  }>();
-  if (!asset?.vault_chat_id || !asset.vault_message_id) { await release(); return "failed"; }
-  const title = String(asset.catalog_title || asset.title || "MaseNet media").trim();
-  const episode = asset.media_kind === "drama" && Number(asset.episode) > 0
-    ? "Episode " + Number(asset.episode) + (Number(asset.season) > 1 ? " • Season " + Number(asset.season) : "") : "";
-  const caption = [title, episode, asset.quality ? "(" + asset.quality + " ⚙)" : "", "By: @MaseMediaTv 🚀"].filter(Boolean).join("\n\n").slice(0,1024);
+  let stage = "token_hash";
+  let tokenHash = "";
+  let mediaAssetId = "";
   try {
-    await telegram(env, "copyMessage", { chat_id:chatId, from_chat_id:asset.vault_chat_id, message_id:asset.vault_message_id, caption });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+    tokenHash = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+    const claimMarker = "processing:" + Math.floor(Date.now() / 1000);
+    stage = "token_claim";
+    const claim = await env.DB.prepare(`
+      UPDATE telegram_media_delivery_tokens SET used_at=?
+      WHERE token_hash=? AND expires_at>datetime('now')
+        AND (used_at IS NULL OR (substr(used_at,1,11)='processing:' AND CAST(substr(used_at,12) AS INTEGER)<unixepoch()-120))
+        AND media_asset_id IN (SELECT id FROM telegram_media_assets WHERE status='published' AND rights_confirmed=1)
+      RETURNING media_asset_id
+    `).bind(claimMarker, tokenHash).first<{media_asset_id:string}>();
+    if (!claim?.media_asset_id) return "invalid";
+    mediaAssetId = claim.media_asset_id;
+    const release = async () => {
+      await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=NULL WHERE token_hash=? AND used_at=?")
+        .bind(tokenHash, claimMarker).run().catch(() => undefined);
+    };
+    stage = "asset_lookup";
+    const asset = await env.DB.prepare(`
+      SELECT a.vault_chat_id,a.vault_message_id,a.title,a.media_kind,a.season,a.episode,a.quality,
+        COALESCE(t.name,a.title) AS catalog_title
+      FROM telegram_media_assets a LEFT JOIN titles t ON t.id=a.title_id
+      WHERE a.id=? AND a.status='published' AND a.rights_confirmed=1
+    `).bind(mediaAssetId).first<{
+      vault_chat_id:string;vault_message_id:number;title:string;media_kind:string;
+      season:number;episode:number;quality:string;catalog_title:string
+    }>();
+    if (!asset?.vault_chat_id || !asset.vault_message_id) {
+      await release();
+      await recordVaultDeliveryFailure(env, stage, new Error("Published asset is missing its private Telegram message reference."), tokenHash.slice(0,12), mediaAssetId);
+      return "failed";
+    }
+    const title = String(asset.catalog_title || asset.title || "MaseNet media").trim();
+    const episode = asset.media_kind === "drama" && Number(asset.episode) > 0
+      ? "Episode " + Number(asset.episode) + (Number(asset.season) > 1 ? " • Season " + Number(asset.season) : "") : "";
+    const caption = [title, episode, asset.quality ? "(" + asset.quality + " ⚙)" : "", "By: @MaseMediaTv 🚀"].filter(Boolean).join("\n\n").slice(0,1024);
+    stage = "telegram_copy";
+    try {
+      await telegram(env, "copyMessage", { chat_id:chatId, from_chat_id:asset.vault_chat_id, message_id:asset.vault_message_id, caption });
+    } catch (error) {
+      await release();
+      await recordVaultDeliveryFailure(env, stage, error, tokenHash.slice(0,12), mediaAssetId);
+      return "failed";
+    }
+    stage = "mark_token_used";
+    await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at=?")
+      .bind(tokenHash, claimMarker).run().catch(error => {
+        void recordVaultDeliveryFailure(env, stage, error, tokenHash.slice(0,12), mediaAssetId);
+      });
+    stage = "delivery_log";
+    await env.DB.prepare("INSERT INTO telegram_media_delivery_logs(media_asset_id,chat_id) VALUES (?,?)")
+      .bind(mediaAssetId, chatId).run().catch(error => {
+        void recordVaultDeliveryFailure(env, stage, error, tokenHash.slice(0,12), mediaAssetId);
+      });
+    return "delivered";
   } catch (error) {
-    await release();
-    console.error("MaseNet Stream Manager download delivery failed:", error instanceof Error ? error.message : "unknown error");
-    return "failed";
+    await recordVaultDeliveryFailure(env, stage, error, tokenHash.slice(0,12), mediaAssetId);
+    throw error;
   }
-  await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at=?")
-    .bind(tokenHash, claimMarker).run().catch(() => undefined);
-  await env.DB.prepare("INSERT INTO telegram_media_delivery_logs(media_asset_id,chat_id) VALUES (?,?)")
-    .bind(claim.media_asset_id, chatId).run().catch(() => undefined);
-  return "delivered";
 }
 const parseStream = (raw: string): ParsedStream | null => {
   let url: URL;
