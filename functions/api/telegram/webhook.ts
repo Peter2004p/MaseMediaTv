@@ -280,8 +280,10 @@ async function notifyOwnerOfSupportIssue(env: Env, chatId: string, chat: any, is
       "Escalation ID: #" + inserted.id
     ].join("\n");
     try {
-      await sendMessage(env, ownerChatId, notification);
-      await env.DB.prepare("UPDATE telegram_support_escalations SET status='notified',notified_at=datetime('now') WHERE id=?").bind(inserted.id).run();
+      await telegramCall(env, "sendMessage", { chat_id: ownerChatId, text: notification.slice(0, 4000), disable_web_page_preview: true });
+      await env.DB.prepare("UPDATE telegram_support_escalations SET status='notified',notified_at=datetime('now') WHERE id=?").bind(inserted.id).run().catch((error) => {
+        console.error("MaseNet support notification status update failed:", error instanceof Error ? error.message : "unknown error");
+      });
       return "notified";
     } catch (error) {
       await env.DB.prepare("DELETE FROM telegram_support_escalations WHERE id=?").bind(inserted.id).run().catch(() => {});
