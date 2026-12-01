@@ -66,7 +66,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const runtimeToken = String(config?.token || env.MASE_STREAM_BOT_TOKEN || "").trim();
   const runtimeEnv: Env = { ...env, MASE_STREAM_BOT_TOKEN: runtimeToken };
   const incomingText = String(msg?.text || "").trim();
-  const downloadStart = incomingText.match(/^\\/start(?:@\\w+)?\\s+dl_([a-f0-9]{48})$/i);
+  const downloadStart = incomingText.match(/^\/start(?:@\w+)?\s+dl_([a-f0-9]{48})$/i);
   if (msg?.chat?.type === "private" && msg.chat?.id && downloadStart) {
     if (!runtimeToken) {
       console.error("MaseNet download command received but no Stream Manager bot token is available.");
