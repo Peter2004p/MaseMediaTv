@@ -307,10 +307,17 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       await env.DB.prepare("UPDATE stream_manager_pending SET status='ignored',processed_at=datetime('now') WHERE id=? AND status='pending'").bind(match[2]).run();
       return json({ ok: true });
     }
-    const result = await applyPending(env, match[2]);
     const chatId = cb.message?.chat?.id;
-    if (chatId) await telegram(env, "sendMessage", { chat_id: chatId, text: result.message });
-    return json({ ok: true, applied: result.ok });
+    if (chatId) await telegram(env, "sendMessage", {
+      chat_id: chatId,
+      text: match[1] === "apply"
+        ? "Streamlink publishing is disabled. No catalogue change was made. Use the MaseNet Media Vault approval workflow for published files."
+        : "Submission dismissed."
+    });
+    if (match[1] === "ignore") {
+      await env.DB.prepare("UPDATE stream_manager_pending SET status='ignored',processed_at=datetime('now') WHERE id=? AND status='pending'").bind(match[2]).run();
+    }
+    return json({ ok: true, applied: false, streamlinkPublishingDisabled: true });
   }
   const message = update.message;
   const incoming = String(message?.text || message?.caption || "").trim();
@@ -330,32 +337,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return json({ ok: true, ignored: true });
   }
   if (/^\/(start|help)(?:\s|$)/i.test(incoming)) {
-    await telegram(env, "sendMessage", { chat_id: adminId, text: "MaseNet Stream Manager is ready. Forward a movie or drama Streamlink URL and I will automatically publish it. New titles and episodes are announced; matching quality/codec links are replaced, while different versions are added." });
+    await telegram(env, "sendMessage", { chat_id: adminId, text: "MaseNet Stream Manager is ready for secure vault downloads. Website download links using /start dl_… deliver published, rights-confirmed files from the private Telegram vault. Streamlink URL ingestion and automatic catalogue publishing are disabled. Manage staged files through the MaseNet Media Vault admin approval workflow." });
     return json({ ok: true });
   }
-  const rawUrl = extractUrl(message);
-  const parsed = rawUrl ? parseStream(rawUrl) : null;
-  if (!parsed) {
-    await telegram(env, "sendMessage", { chat_id: adminId, text: "I couldn't identify a supported movie or drama Streamlink. Forward an HTTPS video URL with a recognisable title and MKV, MP4, M4V or WEBM extension. Drama filenames should include S01E01-style episode numbering." });
-    return json({ ok: true, parsed: false });
-  }
-  const matches = await findMatches(env, parsed);
-  const id = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO stream_manager_pending
-    (id,stream_url,filename,title,year,season,episode,quality,codec,format,host)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).bind(id, parsed.url, parsed.filename, parsed.title, parsed.year, parsed.season, parsed.episode, parsed.quality, parsed.codec, parsed.format, parsed.host).run();
-  const detail = parsed.kind === "movie"
-    ? "🎞 Movie"
-    : "📺 Drama · S" + String(parsed.season).padStart(2, "0") + "E" + String(parsed.episode).padStart(2, "0");
-  const result = await applyPending(env, id);
-  const text = result.ok
-    ? "✅ AUTOMATICALLY PUBLISHED\n\n" + result.message
-      + "\n\nQuality: " + parsed.quality + " · " + parsed.codec
-      + "\nFormat: " + parsed.format.toUpperCase()
-      + "\nHost: " + parsed.host
-    : "⚠️ AUTOMATIC PUBLISHING NEEDS ATTENTION\n\n" + parsed.title
-      + "\n" + detail + "\n" + result.message
-      + "\n\nNo catalogue change was made. Please check this title in the Admin Library.";
-  await telegram(env, "sendMessage", { chat_id: adminId, text, disable_web_page_preview: true });
-  return json({ ok: true, parsed: true, automaticallyApplied: result.ok, pendingId: id });
+  // Ignore ordinary admin messages and forwarded URLs. This bot must not
+  // create or overwrite catalogue streamUrl entries; delivery remains vault-only.
+  return json({ ok: true, ignored: true, streamlinkPublishingDisabled: true });
 };
