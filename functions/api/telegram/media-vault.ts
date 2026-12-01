@@ -132,6 +132,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return json({ ok: failureReplySent, vaultDelivery: "error", acknowledged: failureReplySent }, failureReplySent ? 200 : 500);
     }
   }
+  // A plain /start from a regular user must receive a response. Previously
+  // non-owner messages fell through to the owner-only upload gate and were
+  // silently ignored, making the bot appear dead when opened directly.
+  if (msg?.chat?.type === "private" && msg.chat?.id && /^\/(?:start|help)(?:@\w+)?(?:\s.*)?$/i.test(incomingText)) {
+    webhookStage = "send_user_welcome";
+    await reply(runtimeEnv, msg.chat.id,
+      "Welcome to MaseNet Stream Manager.\n\nTo receive a file, return to MaseNet, open an approved title, and tap Download. The download link will send the approved file here.\n\nFor account or download problems, contact MaseNet support.\n\nThis bot only delivers files approved for distribution.");
+    return json({ ok: true, help: true, mode: "user-welcome" });
+  }
   if (!config) return json({ ok: false, error: "Media Vault manager bot setup is incomplete." }, 503);
   const adminId = config.adminChatId;
   const vaultChatId = config.vaultChatId;
