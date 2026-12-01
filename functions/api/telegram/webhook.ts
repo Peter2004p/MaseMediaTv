@@ -868,6 +868,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       }
       const matches = await findCatalogMatches(env, text);
       if (matches.length) {
+        const titleSupportHandoff = needsHumanSupportHandoff(text)
+          ? await notifyOwnerOfSupportIssue(env, chatId, chat, text)
+          : "not_needed";
         await updateProgressMessage(env, chatId, progressMessageId, "📚 I found matching titles. I’m preparing direct Mini App episode links…");
         for (let index=0; index<matches.length; index++) {
           const item=matches[index];
@@ -875,6 +878,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
           const replyMarkup=buildTitleEpisodeKeyboard(env,item.id,item.kind,item.episodes,0);
           const edited=index===0?await updateProgressMessage(env,chatId,progressMessageId,pageText,replyMarkup,"HTML"):false;
           if(!edited) await sendMessage(env,chatId,pageText,replyMarkup,"HTML");
+        }
+        if (titleSupportHandoff === "notified") {
+          await sendMessage(env, chatId, "🛟 I’ve also sent a short summary of your reported issue to the MaseNet support owner. Please don’t send passwords or login codes.", keyboard);
+        } else if (titleSupportHandoff === "duplicate") {
+          await sendMessage(env, chatId, "🛟 This same issue was already forwarded recently, so I haven’t sent a duplicate notification.", keyboard);
+        } else if (titleSupportHandoff === "unavailable" || titleSupportHandoff === "failed") {
+          await sendMessage(env, chatId, "I couldn’t confirm an owner notification just now. Your issue has not been confirmed as escalated; please try /support again later.", keyboard);
         }
         stopTyping();
         return json({ok:true,searchMatches:matches.length,episodeLinks:matches.reduce((total,item)=>total+item.episodes.length,0)});
