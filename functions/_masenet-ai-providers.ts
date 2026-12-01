@@ -37,6 +37,19 @@ export async function generateMaseNetFallback(
       : "\n\nUse live web research for this current-information question. Return direct source URLs.")
     : userMessage;
 
+  if (!requireLiveWebResearch && env.AI) {
+    try {
+      const result = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
+        messages:[{role:"system",content:systemInstructions},{role:"user",content:userMessage.slice(0,4000)}],
+        max_tokens:700,
+        chat_template_kwargs:{enable_thinking:false}
+      });
+      const text = responseText(result);
+      if (text.trim()) return {text:text.trim(),provider:"cloudflare"};
+    } catch (error) {
+      console.error("MaseNet Cloudflare AI fallback error", error instanceof Error ? error.message : "unknown error");
+    }
+  }
   let researchFailure = env.GEMINI_API_KEY ? "Gemini returned no grounded answer." : "GEMINI_API_KEY is not configured.";
   if (env.GEMINI_API_KEY) {
     const model = "gemini-3.8-flash";
@@ -153,19 +166,6 @@ export async function generateMaseNetFallback(
       console.error("MaseNet Groq fallback failed", response.status);
     } catch (error) {
       console.error("MaseNet Groq fallback error", error instanceof Error ? error.message : "unknown error");
-    }
-  }
-  if (!requireLiveWebResearch && env.AI) {
-    try {
-      const result = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
-        messages:[{role:"system",content:systemInstructions},{role:"user",content:userMessage.slice(0,4000)}],
-        max_tokens:700,
-        chat_template_kwargs:{enable_thinking:false}
-      });
-      const text = responseText(result);
-      if (text.trim()) return {text:text.trim(),provider:"cloudflare"};
-    } catch (error) {
-      console.error("MaseNet Cloudflare AI fallback error", error instanceof Error ? error.message : "unknown error");
     }
   }
   if (requireLiveWebResearch) throw new Error(researchFailure.slice(0, 360));
