@@ -55,27 +55,42 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const secret = String(env.MASE_STREAM_BOT_WEBHOOK_SECRET || "").trim();
   if (!secret) return json({ ok: false, error: "Media Vault encryption is not configured." }, 503);
   if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== secret) return json({ ok: false }, 401);
-  const config = await loadMediaVaultConfig(env.DB, secret);
+  const update = await request.json().catch(() => ({})) as { update_id?: number; message?: TgMessage };
+  const msg = update.message;
+  // User download deep links must remain available even if owner-upload
+  // configuration cannot be decrypted. Prefer encrypted config, then runtime token.
+  const config = await loadMediaVaultConfig(env.DB, secret).catch((error) => {
+    console.error("MaseNet Media Vault config lookup failed:", error instanceof Error ? error.message : "unknown error");
+    return null;
+  });
+  const runtimeToken = String(config?.token || env.MASE_STREAM_BOT_TOKEN || "").trim();
+  const runtimeEnv: Env = { ...env, MASE_STREAM_BOT_TOKEN: runtimeToken };
+  const incomingText = String(msg?.text || "").trim();
+  const downloadStart = incomingText.match(/^\\/start(?:@\\w+)?\\s+dl_([a-f0-9]{48})$/i);
+  if (msg?.chat?.type === "private" && msg.chat?.id && downloadStart) {
+    if (!runtimeToken) {
+      console.error("MaseNet download command received but no Stream Manager bot token is available.");
+      return json({ ok: false, error: "Download bot token is not configured." }, 503);
+    }
+    try {
+      const delivery = await deliverVaultDownload(runtimeEnv, String(msg.chat.id), downloadStart[1]);
+      const deliveryReply = delivery === "delivered"
+        ? "✅ Your MaseNet file is ready. The published media has been delivered above."
+        : delivery === "invalid"
+          ? "This download link is invalid, expired, or already used. Return to MaseNet and request a fresh link."
+          : "I couldn't deliver this file just now. Please request a fresh download link from MaseNet.";
+      await reply(runtimeEnv, msg.chat.id, deliveryReply);
+      return json({ ok: true, vaultDelivery: delivery });
+    } catch (error) {
+      console.error("MaseNet Telegram vault delivery handler failed:", error instanceof Error ? error.message : "unknown error");
+      await reply(runtimeEnv, msg.chat.id, "MaseNet couldn't complete this download right now. Please return to the website and request a fresh link.")
+        .catch((replyError) => console.error("MaseNet download failure reply failed:", replyError instanceof Error ? replyError.message : "unknown error"));
+      return json({ ok: false, vaultDelivery: "error" }, 500);
+    }
+  }
   if (!config) return json({ ok: false, error: "Media Vault manager bot setup is incomplete." }, 503);
   const adminId = config.adminChatId;
   const vaultChatId = config.vaultChatId;
-  const runtimeEnv: Env = { ...env, MASE_STREAM_BOT_TOKEN: config.token };
-  const update = await request.json().catch(() => ({})) as { update_id?: number; message?: TgMessage };
-  const msg = update.message;
-  // The same Telegram bot receives both owner uploads and user download deep links.
-  // Handle download tokens before the owner-only upload gate.
-  const incomingText = String(msg?.text || "").trim();
-  const downloadStart = incomingText.match(/^\/start(?:@\w+)?\s+dl_([a-f0-9]{48})$/i);
-  if (msg?.chat?.type === "private" && msg.chat?.id && downloadStart) {
-    const delivery = await deliverVaultDownload(runtimeEnv, String(msg.chat.id), downloadStart[1]);
-    const deliveryReply = delivery === "delivered"
-      ? "✅ Your MaseNet file is ready. The published media has been delivered above."
-      : delivery === "invalid"
-        ? "This download link is invalid, expired, or already used. Return to MaseNet and request a fresh link."
-        : "I couldn't deliver this file just now. Please tap the download link again or request a fresh link from MaseNet.";
-    await reply(runtimeEnv, msg.chat.id, deliveryReply);
-    return json({ ok: true, vaultDelivery: delivery });
-  }
   if (!msg || String(msg.chat?.type || "") !== "private" ||
       String(msg.from?.id || "") !== adminId || String(msg.chat?.id || "") !== adminId) {
     return json({ ok: true, ignored: true });
