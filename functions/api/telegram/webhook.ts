@@ -244,7 +244,7 @@ async function notifyOwnerOfSupportIssue(env: Env, chatId: string, chat: any, is
   const issueHash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   const windowBucket = Math.floor(Date.now() / 1800000);
   try {
-    await env.DB.prepare(\`CREATE TABLE IF NOT EXISTS telegram_support_escalations (
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_support_escalations (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       chat_id TEXT NOT NULL,
       issue_hash TEXT NOT NULL,
@@ -256,7 +256,7 @@ async function notifyOwnerOfSupportIssue(env: Env, chatId: string, chat: any, is
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       notified_at TEXT,
       UNIQUE(chat_id, issue_hash, window_bucket)
-    )\`).run();
+    )`).run();
     const displayName = [chat?.first_name, chat?.last_name].filter(Boolean).join(" ").slice(0, 100) || "Telegram user";
     const username = String(chat?.username || "").replace(/^@/, "").slice(0, 64);
     const safeSummary = String(issueText || "")
@@ -265,9 +265,9 @@ async function notifyOwnerOfSupportIssue(env: Env, chatId: string, chat: any, is
       .replace(/https?:\/\/\S+/gi, "[link omitted]")
       .replace(/[\r\n\t]+/g, " ")
       .slice(0, 600);
-    const inserted = await env.DB.prepare(\`INSERT OR IGNORE INTO telegram_support_escalations
+    const inserted = await env.DB.prepare(`INSERT OR IGNORE INTO telegram_support_escalations
       (chat_id,issue_hash,window_bucket,display_name,username,issue_summary,status)
-      VALUES (?,?,?,?,?,?,'pending') RETURNING id\`)
+      VALUES (?,?,?,?,?,?,'pending') RETURNING id`)
       .bind(chatId, issueHash, windowBucket, displayName, username || null, safeSummary).first<{id:number}>();
     if (!inserted?.id) return "duplicate";
     const notification = [
