@@ -296,10 +296,14 @@ async function notifyOwnerOfSupportIssue(env: Env, chatId: string, chat: any, is
   }
 }
 
+function isClearSupportReport(message: string): boolean {
+  return /\b(?:download\s+error|download\s+(?:failed|failure|problem|issue)|(?:can.t|cannot|unable to)\s+download|download\s+not\s+working|file\s+(?:not received|missing|not delivered)|(?:bot|telegram)\s+(?:is\s+)?not\s+(?:sending|delivering)|didn.t\s+(?:get|receive)\s+(?:the\s+)?file)\b/i.test(message);
+}
+
 function needsHumanSupportHandoff(message: string, assistantAnswer = ""): boolean {
   const explicitRequest = /\b(?:human|real person|live agent|support agent|talk to (?:someone|a person|the owner|admin)|contact (?:support|the owner|admin)|escalate|tell the owner|notify the owner|report this issue)\b/i.test(message);
   const supportTopic = /\b(?:download|file|telegram|bot|mini app|subtitle|login|verification|account|playback|episode)\b/i.test(message);
-  const repeatedProblem = /\b(?:still|again|same issue|not fixed|doesn.t work|not working|failed|failure|can.t|cannot|not giv(?:e|ing)|didn.t (?:send|deliver)|doesn.t (?:send|deliver)|no file|tried everything)\b/i.test(message) && supportTopic;
+  const repeatedProblem = /\b(?:still|again|same issue|not fixed|error|doesn.t work|not working|failed|failure|can.t|cannot|not giv(?:e|ing)|didn.t (?:send|deliver)|doesn.t (?:send|deliver)|no file|tried everything)\b/i.test(message) && supportTopic;
   const assistantCouldNotResolve = /\b(?:couldn.t get a full answer|couldn.t verify|could not verify|unable to help|can.t resolve|please try again later)\b/i.test(assistantAnswer);
   return explicitRequest || repeatedProblem || (supportTopic && assistantCouldNotResolve);
 }
@@ -803,6 +807,17 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     } else if (text && /^(?:hi|hello|hey|good morning|good afternoon|good evening|howdy)[!.?,\s]*$/i.test(text)) {
       await sendMessage(env, chatId, "Hi there! 👋 How can I help you with MaseNet today?", keyboard);
       return json({ ok: true, fastGreeting: true });
+    } else if (text && !text.startsWith("/") && isClearSupportReport(text)) {
+      // Clear support reports bypass the general AI-chat throttle. The escalation
+      // helper deduplicates the same user + issue for 30 minutes.
+      const handoff = await notifyOwnerOfSupportIssue(env, chatId, chat, text);
+      const supportReply = handoff === "notified"
+        ? "🛟 I’ve forwarded your download/file problem to the MaseNet support owner. Please reply with the drama title, episode and exact error so the owner can investigate. Don’t send passwords or login codes."
+        : handoff === "duplicate"
+          ? "🛟 This same problem was already forwarded recently, so I haven’t sent another notification. Please reply with the drama title, episode and exact error if you haven’t shared them yet."
+          : "🛟 I received your support report, but I couldn’t confirm that the owner was notified. Please include the drama title, episode and exact error, then try again later. Don’t send passwords or login codes.";
+      await sendMessage(env, chatId, supportReply);
+      return json({ ok: true, supportReport: true, ownerNotification: handoff });
     } else if (text && !text.startsWith("/")) {
       const allowedAIRequest = voiceRateLimitReserved || await reserveTelegramAIRequest(env, String(chatId), 10).catch((error) => {
         console.error("Telegram AI rate-limit check failed:", error instanceof Error ? error.message : String(error));
