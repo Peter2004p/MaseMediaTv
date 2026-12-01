@@ -1,6 +1,6 @@
 import { json } from "../auth/_shared";
 import { loadMediaVaultConfig } from "../admin/_media-vault-config";
-import { deliverVaultDownload } from "./stream-manager";
+import { deliverVaultAssetDirect, deliverVaultDownload } from "./stream-manager";
 
 interface Env {
   DB: D1Database;
@@ -70,6 +70,19 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const runtimeToken = String(config?.token || env.MASE_STREAM_BOT_TOKEN || "").trim();
   const runtimeEnv: Env = { ...env, MASE_STREAM_BOT_TOKEN: runtimeToken };
   const incomingText = String(msg?.text || "").trim();
+  const directStart = incomingText.match(/^\/start(?:@\w+)?\s+media_([a-f0-9-]{36})$/i);
+  if (msg?.chat?.type === "private" && msg.chat?.id && directStart) {
+    webhookStage = "direct_vault_delivery";
+    if (!runtimeToken) return json({ ok: false, error: "Download bot token is not configured." }, 503);
+    const delivery = await deliverVaultAssetDirect(runtimeEnv, String(msg.chat.id), directStart[1]);
+    const deliveryReply = delivery === "delivered"
+      ? "✅ Your MaseNet file is ready. The approved media has been delivered above."
+      : delivery === "unavailable"
+        ? "This file is not available for delivery. It may not be published or rights-confirmed."
+        : "MaseNet couldn't send this file right now. Please try again shortly.";
+    await reply(runtimeEnv, msg.chat.id, deliveryReply);
+    return json({ ok: true, vaultDelivery: delivery, mode: "direct-read-only" });
+  }
   const downloadStart = incomingText.match(/^\/start(?:@\w+)?\s+dl_([a-f0-9]{48})$/i);
   if (msg?.chat?.type === "private" && msg.chat?.id && downloadStart) {
     webhookStage = "download_delivery";

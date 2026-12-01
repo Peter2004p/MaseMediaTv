@@ -25,9 +25,21 @@ export const onRequestPost: PagesFunction<Env> = async ({request,env}) => {
     const token = [...bytes].map((x)=>x.toString(16).padStart(2,"0")).join("");
     const tokenHash = await sha256(token);
     stage = "token_insert";
-    await env.DB.prepare(
-      "INSERT INTO telegram_media_delivery_tokens(token_hash,media_asset_id,expires_at) VALUES(?,?,datetime('now','+10 minutes'))"
-    ).bind(tokenHash,assetId).run();
+    try {
+      await env.DB.prepare(
+        "INSERT INTO telegram_media_delivery_tokens(token_hash,media_asset_id,expires_at) VALUES(?,?,datetime('now','+10 minutes'))"
+      ).bind(tokenHash,assetId).run();
+    } catch (insertError) {
+      const detail = insertError instanceof Error ? insertError.message : String(insertError || "");
+      if (!/7500|row.?write|daily.*limit|quota/i.test(detail)) throw insertError;
+      console.warn("MaseNet D1 write quota reached; using read-only Telegram vault delivery fallback.");
+      return json({
+        ok:true,
+        telegramUrl:"https://t.me/MaseNetStreamManagerBot?start=media_"+assetId,
+        deliveryMode:"direct-vault",
+        expiresInSeconds:null
+      });
+    }
     // Expired/consumed token cleanup is best-effort and must never block a new link.
     void env.DB.prepare("DELETE FROM telegram_media_delivery_tokens WHERE expires_at <= datetime('now') OR (used_at IS NOT NULL AND used_at NOT LIKE 'processing:%')").run()
       .catch((cleanupError) => console.warn("MaseNet download token cleanup deferred:", cleanupError instanceof Error ? cleanupError.message : "unknown error"));

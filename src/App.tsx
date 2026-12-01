@@ -585,9 +585,9 @@ function DownloadsPage({titles,go}:{titles:Title[];go:(r:string)=>void}){
   try{
    const response=await api.post('/api/media/download-token',{assetId:item.assetId});
    const url=String(response.data?.telegramUrl||'');
-   const deliveryUrl=new URL(url);const deliveryToken=deliveryUrl.searchParams.get('start')||'';if(deliveryUrl.protocol!=='https:'||deliveryUrl.hostname!=='t.me'||deliveryUrl.pathname!=='/MaseTv_Bot'||!deliveryToken.startsWith('dl_')||! /^[a-f0-9]{48}$/i.test(deliveryToken.slice(3)))throw new Error('MaseNet could not create a valid Telegram delivery link.');
+   const deliveryUrl=new URL(url);const deliveryToken=deliveryUrl.searchParams.get('start')||'';const validDeliveryToken=/^dl_[a-f0-9]{48}$/i.test(deliveryToken)||/^media_[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(deliveryToken);if(deliveryUrl.protocol!=='https:'||deliveryUrl.hostname!=='t.me'||deliveryUrl.pathname!=='/MaseNetStreamManagerBot'||!validDeliveryToken)throw new Error('MaseNet could not create a valid Telegram delivery link.');
    if(tab)tab.location.href=url;else window.location.assign(url);
-   setMessage('Opening @MaseTv_Bot to deliver '+item.title.name+'. Start the bot if Telegram asks you to.');
+   setMessage('Opening @MaseNetStreamManagerBot to deliver '+item.title.name+'. Start the bot if Telegram asks you to.');
   }catch(error){tab?.close();setMessage((error as any)?.response?.data?.error||(error instanceof Error?error.message:'Could not prepare Telegram delivery.'))}
   finally{setBusyId('')}
  };
