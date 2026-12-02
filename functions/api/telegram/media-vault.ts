@@ -222,9 +222,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     // so send the same original file directly into the vault as a safe fallback.
     if (/message to copy not found/i.test(copyError) && incoming.file_id) {
       try {
-        copied = await telegram(runtimeEnv, "sendDocument", {
+        copied = await telegram(runtimeEnv, msg.video ? "sendVideo" : "sendDocument", {
           chat_id: vaultChatId,
-          document: incoming.file_id,
+          ...(msg.video ? { video: incoming.file_id } : { document: incoming.file_id }),
           caption: String(msg.caption || fileName).slice(0, 1024),
           disable_notification: true
         }) as { message_id?: number };
