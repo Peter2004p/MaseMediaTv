@@ -26,23 +26,30 @@ function isEndedMetadata(metadata: Record<string, unknown>): boolean {
   return metadata.ended === true || metadata.isEnded === true || metadata.completed === true || metadata.isCompleted === true ||
     ["ended", "complete", "completed", "finished", "concluded"].includes(status);
 }
+
+// Avoid executing CREATE TABLE on every Telegram update. Cache only a successful
+// setup for this D1 binding; if setup fails, the next update can retry it.
+const subscriberSetup = new WeakMap<object, Promise<void>>();
 async function ensureSubscribers(env: Env) {
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_subscribers (
+  const key = env.DB as unknown as object;
+  const existing = subscriberSetup.get(key);
+  if (existing) return existing;
+  const setup = env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_subscribers (
     chat_id TEXT PRIMARY KEY,
     chat_type TEXT NOT NULL,
     title TEXT,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`).run();
+  )`).run().then(() => undefined);
+  subscriberSetup.set(key, setup);
+  try {
+    await setup;
+  } catch (error) {
+    subscriberSetup.delete(key);
+    throw error;
+  }
 }
-async function telegramCall(env: Env, method: string, payload: unknown) {
-  const botToken = telegramBotToken(env);
-  if (!botToken) throw new Error("Telegram bot token is not configured.");
-  const response = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
-  });
-  const data = await response.json().catch(() => ({})) as { ok?: boolean; description?: string };
   if (!response.ok || !data.ok) throw new Error(data.description || `Telegram ${method} failed`);
   return data;
 }
