@@ -600,11 +600,11 @@ async function makeAIReply(env: Env, message: string, firstName: string, authent
   if (!env.OPENAI_API_KEY) {
     const research = requiresLiveWebResearch(message);
     const fallback = await generateMaseNetFallback(env,
-      "You are MaseNet's helpful Telegram assistant. Be friendly and concise. " + MASENET_CURRENT_PRODUCT_KNOWLEDGE + "\\nNever invent catalogue availability, episode counts, account status, or actions. " +
+      "You are MaseNet's helpful Telegram assistant. Be friendly and concise. " + MASENET_CURRENT_PRODUCT_KNOWLEDGE + "\nNever invent catalogue availability, episode counts, account status, or actions. " +
       (authenticatedOwner ? "This is the authenticated owner." : "This is a regular user.") +
-      "\\nFor Love in the Shell, also recognize the Chinese title Nian Xiang Si (念相思) and the alternate English title Longing for My Beloved. Search all known title variants when researching it. Do not confuse it with similarly named dramas.",
+      "\nFor Love in the Shell, also recognize the Chinese title Nian Xiang Si (念相思) and the alternate English title Longing for My Beloved. Search all known title variants when researching it. Do not confuse it with similarly named dramas.",
       (conversationHistory.length ? "Recent conversation context:\n" + conversationHistory.map(item => item.role + ": " + item.content).join("\n") + "\nCurrent message: " : "") + message, research);
-    if (fallback) return fallback.text.slice(0,3500) + (fallback.sources?.length ? "\\n\\nSources:\\n" + fallback.sources.join("\\n") : "");
+    if (fallback) return fallback.text.slice(0,3500) + (fallback.sources?.length ? "\n\nSources:\n" + fallback.sources.join("\n") : "");
     if (research) return "I can’t verify current information with live web sources right now, so I won’t guess. Please try again shortly.";
     return "I couldn’t verify that title in the current MaseNet library. Please open the MaseNet Mini App and check the catalogue. I won’t substitute an unrelated Telegram channel post for a playable title.";
   }
@@ -717,11 +717,11 @@ async function makeAIReply(env: Env, message: string, firstName: string, authent
   if (!answer.trim() || (requiresLiveWebResearch(message) && !sourceList.length)) {
     const fallback = await generateMaseNetFallback(env, String(buildAIRequest(requestModel).instructions), message, requiresLiveWebResearch(message));
     if (fallback && (!requiresLiveWebResearch(message) || (fallback.sources?.length || 0) > 0))
-      return fallback.text.replace(/https?:\/\/(?:www\.)?masetv-cloudflare-migration\.pages\.dev[^\s<>]*/gi, "").trim().slice(0,3000) + (fallback.sources?.length ? "\\n\\nSources:\\n" + fallback.sources.join("\\n") : "");
+      return fallback.text.replace(/https?:\/\/(?:www\.)?masetv-cloudflare-migration\.pages\.dev[^\s<>]*/gi, "").trim().slice(0,3000) + (fallback.sources?.length ? "\n\nSources:\n" + fallback.sources.join("\n") : "");
     if (requiresLiveWebResearch(message)) return "I couldn't verify the latest information from live sources just now. I won't guess a release date. Please try again shortly.";
     if (!answer.trim()) throw new Error("All configured AI providers returned an empty reply");
   }
-  return answer.trim().replace(/https?:\/\/(?:www\.)?masetv-cloudflare-migration\.pages\.dev[^\s<>]*/gi, "").replace(/https?:\/\/masenet\.floot\.app[^\s<>]*/gi, "").trim().slice(0, 3000) + (sourceList.length ? "\\n\\nSources:\\n" + sourceList.join("\\n") : "");
+  return answer.trim().replace(/https?:\/\/(?:www\.)?masetv-cloudflare-migration\.pages\.dev[^\s<>]*/gi, "").replace(/https?:\/\/masenet\.floot\.app[^\s<>]*/gi, "").trim().slice(0, 3000) + (sourceList.length ? "\n\nSources:\n" + sourceList.join("\n") : "");
 }
 function chatTitle(chat: any) { return String(chat?.title || [chat?.first_name, chat?.last_name].filter(Boolean).join(" ") || chat?.username || "Telegram user").slice(0, 160); }
 
@@ -981,24 +981,24 @@ const handleTelegramWebhook: PagesFunction<Env> = async ({ request, env }) => {
       if (!supportAnswer.trim()) {
         supportAnswer = "I’m sorry the file hasn’t arrived. Please open @MaseTv_Bot and send /start, then return to MaseNet and request a fresh download link. Retry once after a short wait. What drama or movie, episode, quality, and exact error are you seeing?";
       }
-      const explicitHuman = /\\b(?:human|real person|live agent|support agent|talk to (?:someone|a person|the owner|admin)|contact (?:support|the owner|admin)|escalate|tell the owner|notify the owner|report this issue)\\b/i.test(text);
-      const repeatedFailure = /\\b(?:still|again|same issue|not fixed|tried (?:that|everything)|already retried|second time|keeps failing)\\b/i.test(text);
-      const unresolvedAnswer = /\\b(?:couldn.t resolve|unable to diagnose|can.t diagnose|couldn.t verify that title|please try again later|support owner can investigate)\\b/i.test(supportAnswer);
+      const explicitHuman = /\b(?:human|real person|live agent|support agent|talk to (?:someone|a person|the owner|admin)|contact (?:support|the owner|admin)|escalate|tell the owner|notify the owner|report this issue)\b/i.test(text);
+      const repeatedFailure = /\b(?:still|again|same issue|not fixed|tried (?:that|everything)|already retried|second time|keeps failing)\b/i.test(text);
+      const unresolvedAnswer = /\b(?:couldn.t resolve|unable to diagnose|can.t diagnose|couldn.t verify that title|please try again later|support owner can investigate)\b/i.test(supportAnswer);
       let handoff: SupportHandoffResult = "not_needed";
       let supportReply = supportAnswer.slice(0, 3200);
       if (explicitHuman || repeatedFailure || unresolvedAnswer) {
         handoff = await notifyOwnerOfSupportIssue(env, chatId, chat, text);
         if (handoff === "notified") {
-          supportReply += "\\n\\n🛟 I’ve sent a summary to the MaseNet support owner. Please share the title, episode, quality and exact error if you haven’t already. Don’t send passwords or login codes.";
+          supportReply += "\n\n🛟 I’ve sent a summary to the MaseNet support owner. Please share the title, episode, quality and exact error if you haven’t already. Don’t send passwords or login codes.";
         } else if (handoff === "duplicate") {
-          supportReply += "\\n\\n🛟 This same issue was already forwarded recently. The owner has already been notified; please add the title, episode and exact error here.";
+          supportReply += "\n\n🛟 This same issue was already forwarded recently. The owner has already been notified; please add the title, episode and exact error here.";
         } else if (handoff === "unavailable") {
-          supportReply += "\\n\\nI can’t reach the support owner from this bot right now, so this has not been escalated. Please try again later.";
+          supportReply += "\n\nI can’t reach the support owner from this bot right now, so this has not been escalated. Please try again later.";
         } else {
-          supportReply += "\\n\\nI couldn’t confirm that the owner notification was sent. Please try again later; don’t share passwords or login codes.";
+          supportReply += "\n\nI couldn’t confirm that the owner notification was sent. Please try again later; don’t share passwords or login codes.";
         }
       } else {
-        supportReply += "\\n\\nIf those steps don’t fix it, reply “still not working” and I’ll forward the issue for human support.";
+        supportReply += "\n\nIf those steps don’t fix it, reply “still not working” and I’ll forward the issue for human support.";
       }
       await saveTelegramConversationTurn(env, chatId, text, supportReply).catch(() => {});
       await sendMessage(env, chatId, supportReply, keyboard);
