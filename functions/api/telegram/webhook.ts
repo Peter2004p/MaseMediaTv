@@ -288,6 +288,7 @@ async function deliverVaultAssetDirect(env: Env, chatId: string, rawAssetId: str
     const message = error instanceof Error ? error.message : String(error || "Unknown error");
     console.error("MaseNet @MaseTv_Bot direct vault delivery failed:",
       message.replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]").slice(0, 200));
+    await recordTelegramDeliveryFailure(env,"direct_vault_delivery",assetId,error);
     return "failed";
   }
 }
@@ -876,6 +877,7 @@ const handleTelegramWebhook: PagesFunction<Env> = async ({ request, env }) => {
         } else if (delivery === "unavailable") {
           await sendMessage(env, chatId, "This media is unavailable or is not approved for distribution. Please return to MaseNet and request an available download.");
         } else {
+          if (delivery === "failed") await notifyOwnerOfSupportIssue(env, chatId, update.message?.from || {}, "Automated Telegram file delivery failed in direct-vault mode for media asset " + startPayload.slice(6) + ". Please inspect the download diagnostics.");
           const retryMarkup = { inline_keyboard: [[{ text: "🔄 Retry this download", url: "https://t.me/MaseTv_Bot?start=media_" + startPayload.slice(6) }]] };
           await sendMessage(env, chatId, "I couldn't deliver this file just now. You can retry this link shortly. If the problem continues, return to MaseNet and request a fresh download.", retryMarkup);
         }
@@ -888,6 +890,7 @@ const handleTelegramWebhook: PagesFunction<Env> = async ({ request, env }) => {
         } else if (delivery === "invalid") {
           await sendMessage(env, chatId, "This download link is invalid, expired, or has already been used. Please return to MaseNet and request a fresh download link.");
         } else {
+          if (delivery === "failed") await notifyOwnerOfSupportIssue(env, chatId, update.message?.from || {}, "Automated Telegram file delivery failed in token mode. Please inspect the download diagnostics.");
           const retryMarkup = { inline_keyboard: [[{ text: "🔄 Retry this download", url: "https://t.me/MaseTv_Bot?start=dl_" + startPayload.slice(3) }]] };
           await sendMessage(env, chatId, "I couldn't deliver this file just now. Your download link has been kept available so you can retry. If it still fails, return to MaseNet and request a fresh link.", retryMarkup);
         }
