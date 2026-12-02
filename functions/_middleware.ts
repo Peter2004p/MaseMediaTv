@@ -1,9 +1,47 @@
 interface Env {
   DB: D1Database;
+  // Set this Pages environment variable to "on" only during the final,
+  // coordinated data-copy window. It is OFF when unset.
+  MASENET_MAINTENANCE_MODE?: string;
 }
 
 const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+
+function maintenanceResponse(request: Request): Response {
+  const headers = new Headers({
+    "Cache-Control": "no-store, no-cache, must-revalidate",
+    "Retry-After": "300",
+    "X-Robots-Tag": "noindex, nofollow",
+  });
+  if (new URL(request.url).pathname.startsWith("/api/")) {
+    headers.set("Content-Type", "application/json; charset=utf-8");
+    return new Response(JSON.stringify({
+      ok: false,
+      error: "MaseNet is temporarily in read-only maintenance while a database migration is verified.",
+      maintenance: true,
+      retryAfterSeconds: 300,
+    }), { status: 503, headers });
+  }
+
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  return new Response(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>MaseNet — Scheduled maintenance</title>
+<style>
+:root{color-scheme:dark;background:#080a09;color:#f4f0e8;font-family:Inter,system-ui,-apple-system,sans-serif}
+*{box-sizing:border-box}body{min-height:100vh;margin:0;display:grid;place-items:center;padding:24px}
+main{width:min(100%,480px);padding:36px 28px;border:1px solid #ffffff20;border-radius:24px;background:linear-gradient(145deg,#171b19,#0c0f0e);text-align:center;box-shadow:0 24px 80px #0008}
+.mark{color:#d7bd88;font-size:12px;letter-spacing:.28em;font-weight:700}h1{font-size:clamp(26px,6vw,38px);margin:22px 0 12px}p{color:#b8b9b3;line-height:1.7;margin:0}small{display:block;color:#858982;margin-top:28px}
+</style>
+</head>
+<body><main><div class="mark">MASENET</div><h1>We’ll be right back</h1><p>MaseNet is temporarily in read-only maintenance while we safely verify a database migration. Your account and library data are being preserved. Please check again shortly.</p><small>Thank you for your patience.</small></main></body>
+</html>`, { status: 503, headers });
+}
 
 async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
@@ -29,6 +67,11 @@ const REVERIFICATION_EXEMPT_PATHS = new Set([
 ]);
 
 export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
+  const maintenanceMode = ["1", "true", "on"].includes(
+    (env.MASENET_MAINTENANCE_MODE || "").trim().toLowerCase()
+  );
+  if (maintenanceMode) return maintenanceResponse(request);
+
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/api/")) return next();
 
