@@ -10,17 +10,34 @@ type TelegramChannelMessage = {
   caption?: string;
 };
 
+// Channel-index schema setup was previously executed on every indexed post and
+// every indexed search. Cache successful setup per D1 binding/isolate so normal
+// webhook traffic does not repeatedly issue CREATE/ALTER/CREATE INDEX writes.
+const channelIndexSetup = new WeakMap<object, Promise<void>>();
+
 async function ensureChannelIndex(db: D1Database) {
-  await db.prepare(`CREATE TABLE IF NOT EXISTS telegram_channel_posts (
-    post_id TEXT PRIMARY KEY,
-    title TEXT NOT NULL,
-    post_text TEXT NOT NULL,
-    post_date TEXT,
-    post_url TEXT NOT NULL,
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`).run();
-  try { await db.prepare("ALTER TABLE telegram_channel_posts ADD COLUMN source_channel TEXT NOT NULL DEFAULT 'MaseMediaTv'").run(); } catch { /* Already migrated. */ }
-  await db.prepare("CREATE INDEX IF NOT EXISTS idx_telegram_channel_posts_date ON telegram_channel_posts(post_date)").run();
+  const key = db as unknown as object;
+  const existing = channelIndexSetup.get(key);
+  if (existing) return existing;
+  const setup = (async () => {
+    await db.prepare(`CREATE TABLE IF NOT EXISTS telegram_channel_posts (
+      post_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      post_text TEXT NOT NULL,
+      post_date TEXT,
+      post_url TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`).run();
+    try { await db.prepare("ALTER TABLE telegram_channel_posts ADD COLUMN source_channel TEXT NOT NULL DEFAULT 'MaseMediaTv'").run(); } catch { /* Column already exists. */ }
+    await db.prepare("CREATE INDEX IF NOT EXISTS idx_telegram_channel_posts_date ON telegram_channel_posts(post_date)").run();
+  })();
+  channelIndexSetup.set(key, setup);
+  try {
+    await setup;
+  } catch (error) {
+    channelIndexSetup.delete(key);
+    throw error;
+  }
 }
 
 export async function indexTelegramChannelPost(db: D1Database, message: TelegramChannelMessage): Promise<boolean> {
