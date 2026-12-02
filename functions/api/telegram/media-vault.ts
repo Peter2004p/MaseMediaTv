@@ -216,10 +216,31 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }) as { message_id?: number };
     if (!copied?.message_id) throw new Error("Telegram did not return a vault message reference.");
   } catch (error) {
-    if (updateId !== null) {
-      await env.DB.prepare("DELETE FROM telegram_media_updates WHERE update_id=?").bind(updateId).run().catch(()=>{});
+    const copyError = error instanceof Error ? error.message : String(error || "");
+    // Telegram can occasionally reject a valid incoming update's source message
+    // as unavailable to copy. The bot already has the file_id from that update,
+    // so send the same original file directly into the vault as a safe fallback.
+    if (/message to copy not found/i.test(copyError) && incoming.file_id) {
+      try {
+        copied = await telegram(runtimeEnv, "sendDocument", {
+          chat_id: vaultChatId,
+          document: incoming.file_id,
+          caption: String(msg.caption || fileName).slice(0, 1024),
+          disable_notification: true
+        }) as { message_id?: number };
+        if (!copied?.message_id) throw new Error("Telegram did not return a fallback vault message reference.");
+      } catch (fallbackError) {
+        if (updateId !== null) {
+          await env.DB.prepare("DELETE FROM telegram_media_updates WHERE update_id=?").bind(updateId).run().catch(()=>{});
+        }
+        throw fallbackError;
+      }
+    } else {
+      if (updateId !== null) {
+        await env.DB.prepare("DELETE FROM telegram_media_updates WHERE update_id=?").bind(updateId).run().catch(()=>{});
+      }
+      throw error;
     }
-    throw error;
   }
   const id = crypto.randomUUID();
   const format = fileName.split(".").pop()?.toLowerCase() || "unknown";
