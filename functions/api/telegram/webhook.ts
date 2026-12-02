@@ -778,7 +778,19 @@ const handleTelegramWebhook: PagesFunction<Env> = async ({ request, env }) => {
       return json({ ok: false, channelPostIndexed: false }, 500);
     }
   }
-  try { await ensureSubscribers(env); } catch { return json({ error: "Telegram subscriber storage is unavailable." }, 503); }
+  // Download deep links must not depend on subscriber-table writes. In particular,
+  // the direct-vault fallback exists for periods when D1 writes are exhausted.
+  // Keep subscriber setup for ordinary bot updates, but bypass it for file delivery.
+  const incomingPrivateText = String(update?.message?.text || "").trim();
+  const isVaultDownloadStart = update?.message?.chat?.type === "private" &&
+    /^\/start(?:@\w+)?\s+(?:media_|dl_)[\w-]+$/i.test(incomingPrivateText);
+  if (!isVaultDownloadStart) {
+    try { await ensureSubscribers(env); }
+    catch (error) {
+      console.error("MaseNet Telegram subscriber storage unavailable:", error instanceof Error ? error.message : "unknown error");
+      return json({ error: "Telegram subscriber storage is unavailable." }, 503);
+    }
+  }
 
   // Telegram notifies the webhook when a user blocks the bot. Do not attempt to
   // send a verification or welcome message back to that unavailable chat.
