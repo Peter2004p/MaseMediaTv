@@ -26,15 +26,29 @@ function isEndedMetadata(metadata: Record<string, unknown>): boolean {
   return metadata.ended === true || metadata.isEnded === true || metadata.completed === true || metadata.isCompleted === true ||
     ["ended", "complete", "completed", "finished", "concluded"].includes(status);
 }
+
+// Avoid executing CREATE TABLE on every Telegram update. Cache only a successful
+// setup for this D1 binding; if setup fails, the next update can retry it.
+const subscriberSetup = new WeakMap<object, Promise<void>>();
 async function ensureSubscribers(env: Env) {
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_subscribers (
+  const key = env.DB as unknown as object;
+  const existing = subscriberSetup.get(key);
+  if (existing) return existing;
+  const setup = env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_subscribers (
     chat_id TEXT PRIMARY KEY,
     chat_type TEXT NOT NULL,
     title TEXT,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`).run();
+  )`).run().then(() => undefined);
+  subscriberSetup.set(key, setup);
+  try {
+    await setup;
+  } catch (error) {
+    subscriberSetup.delete(key);
+    throw error;
+  }
 }
 async function telegramCall(env: Env, method: string, payload: unknown) {
   const botToken = telegramBotToken(env);
@@ -184,6 +198,76 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
     console.error("MaseNet delivery analytics write failed", error instanceof Error ? error.message : "unknown error");
   });
   return "delivered";
+}
+
+
+/**
+ * Read-only D1 fallback for download links created when token writes are unavailable.
+ * The public @MaseTv_Bot performs the delivery; only explicitly published,
+ * rights-confirmed assets can be copied from the private vault.
+ */
+async function deliverVaultAssetDirect(env: Env, chatId: string, rawAssetId: string): Promise<"delivered"|"unavailable"|"failed"> {
+  const assetId = rawAssetId.toLowerCase();
+  if (!/^[0-9a-f-]{36}$/.test(assetId)) return "unavailable";
+  // Never fall back to the Stream Manager token for public-user downloads.
+  const publicBotToken = String(env.TELEGRAM_BOT_TOKEN || "").trim();
+  if (!publicBotToken) return "failed";
+  const callPublicBot = async (method: string, payload?: Record<string, unknown>) => {
+    const response = await fetch("https://api.telegram.org/bot" + publicBotToken + "/" + method, {
+      method: payload ? "POST" : "GET",
+      headers: payload ? { "Content-Type": "application/json" } : undefined,
+      body: payload ? JSON.stringify(payload) : undefined
+    });
+    const data = await response.json().catch(() => ({})) as {
+      ok?: boolean; description?: string; result?: Record<string, unknown>
+    };
+    if (!response.ok || !data.ok) throw new Error(data.description || "Telegram " + method + " failed");
+    return data.result || {};
+  };
+  try {
+    const asset = await env.DB.prepare(
+      `SELECT a.vault_chat_id,a.vault_message_id,a.title,a.media_kind,a.season,a.episode,a.quality,
+        COALESCE(t.name,a.title) AS catalog_title
+       FROM telegram_media_assets a
+       LEFT JOIN titles t ON t.id=a.title_id
+       WHERE a.id=? AND a.status='published' AND a.rights_confirmed=1`
+    ).bind(assetId).first<{
+      vault_chat_id:string;vault_message_id:number;title:string;media_kind:string;
+      season:number;episode:number;quality:string;catalog_title:string
+    }>();
+    if (!asset?.vault_chat_id || !asset.vault_message_id) return "unavailable";
+
+    // Verify this is the intended public bot and that it can read the private vault
+    // before attempting delivery. The Stream Manager credential is never substituted.
+    const me = await callPublicBot("getMe");
+    if (String(me.username || "").toLowerCase() !== "masetv_bot" || !me.id) {
+      throw new Error("Configured public Telegram bot identity does not match @MaseTv_Bot");
+    }
+    const membership = await callPublicBot("getChatMember", {
+      chat_id: asset.vault_chat_id, user_id: Number(me.id)
+    });
+    const status = String(membership.status || "");
+    if (!(status === "creator" || status === "administrator" || status === "member" ||
+        (status === "restricted" && membership.is_member === true))) {
+      throw new Error("@MaseTv_Bot cannot access the private Media Vault chat");
+    }
+
+    const title = String(asset.catalog_title || asset.title || "MaseNet media").trim();
+    const episode = asset.media_kind === "drama" && Number(asset.episode) > 0
+      ? "Episode " + Number(asset.episode) + (Number(asset.season) > 1 ? " • Season " + Number(asset.season) : "")
+      : "";
+    const caption = [title, episode, asset.quality ? "(" + asset.quality + " ⚙)" : "", "By: @MaseMediaTv 🚀"]
+      .filter(Boolean).join("\n\n").slice(0, 1024);
+    await callPublicBot("copyMessage", {
+      chat_id: chatId, from_chat_id: asset.vault_chat_id, message_id: asset.vault_message_id, caption
+    });
+    return "delivered";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error || "Unknown error");
+    console.error("MaseNet @MaseTv_Bot direct vault delivery failed:",
+      message.replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]").slice(0, 200));
+    return "failed";
+  }
 }
 
 async function reserveTelegramAIRequest(env: Env, chatId: string, limit = 10): Promise<boolean> {
@@ -660,7 +744,7 @@ async function handleVerificationCallback(env: Env, callback: any) {
   return json({ ok: true, membership: result.membership, accessGranted: result.allowed });
 }
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+const handleTelegramWebhook: PagesFunction<Env> = async ({ request, env }) => {
   const botToken = telegramBotToken(env);
   const webhookSecret = telegramWebhookSecret(env);
   if (!botToken || !webhookSecret) return json({ error: "Telegram webhook secrets are not configured." }, 503);
@@ -694,7 +778,19 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return json({ ok: false, channelPostIndexed: false }, 500);
     }
   }
-  try { await ensureSubscribers(env); } catch { return json({ error: "Telegram subscriber storage is unavailable." }, 503); }
+  // Download deep links must not depend on subscriber-table writes. In particular,
+  // the direct-vault fallback exists for periods when D1 writes are exhausted.
+  // Keep subscriber setup for ordinary bot updates, but bypass it for file delivery.
+  const incomingPrivateText = String(update?.message?.text || "").trim();
+  const isVaultDownloadStart = update?.message?.chat?.type === "private" &&
+    /^\/start(?:@\w+)?\s+(?:media_|dl_)[\w-]+$/i.test(incomingPrivateText);
+  if (!isVaultDownloadStart) {
+    try { await ensureSubscribers(env); }
+    catch (error) {
+      console.error("MaseNet Telegram subscriber storage unavailable:", error instanceof Error ? error.message : "unknown error");
+      return json({ error: "Telegram subscriber storage is unavailable." }, 503);
+    }
+  }
 
   // Telegram notifies the webhook when a user blocks the bot. Do not attempt to
   // send a verification or welcome message back to that unavailable chat.
@@ -751,6 +847,18 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const startMatch = text.match(/^\/start(?:@\w+)?(?:\s+([\w-]+))?$/i);
     if (startMatch) {
       const startPayload = (startMatch[1] || "").toLowerCase();
+      if (startPayload.startsWith("media_")) {
+        const delivery = await deliverVaultAssetDirect(env, chatId, startPayload.slice(6));
+        if (delivery === "delivered") {
+          await sendMessage(env, chatId, "✅ Your MaseNet file is ready. The published media has been delivered above.");
+        } else if (delivery === "unavailable") {
+          await sendMessage(env, chatId, "This media is unavailable or is not approved for distribution. Please return to MaseNet and request an available download.");
+        } else {
+          const retryMarkup = { inline_keyboard: [[{ text: "🔄 Retry this download", url: "https://t.me/MaseTv_Bot?start=media_" + startPayload.slice(6) }]] };
+          await sendMessage(env, chatId, "I couldn't deliver this file just now. You can retry this link shortly. If the problem continues, return to MaseNet and request a fresh download.", retryMarkup);
+        }
+        return json({ ok: true, vaultDelivery: delivery, deliveryMode: "direct-vault" });
+      }
       if (startPayload.startsWith("dl_")) {
         const delivery = await deliverVaultDownload(env, chatId, startPayload.slice(3));
         if (delivery === "delivered") {
@@ -957,3 +1065,16 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   return json({ ok: true });
 };
 export const onRequestGet: PagesFunction<Env> = async () => json({ service: "MaseNet Telegram webhook", configured: true, method: "POST" });
+
+// Keep Telegram's retry semantics for transient failures, but make otherwise
+// uncaught handler failures visible in Worker logs without exposing update bodies,
+// chat contents, bot tokens, or webhook secrets.
+export const onRequestPost: PagesFunction<Env> = async (context) => {
+  try {
+    return await handleTelegramWebhook(context);
+  } catch (error) {
+    const diagnostic = error instanceof Error ? error.message : String(error);
+    console.error("MaseNet Telegram webhook unhandled failure:", diagnostic.slice(0, 500));
+    return json({ ok: false, error: "Webhook processing failed; Telegram may retry this update." }, 500);
+  }
+};
