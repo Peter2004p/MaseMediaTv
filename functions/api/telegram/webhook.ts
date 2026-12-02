@@ -124,6 +124,28 @@ async function transcribeTelegramVoice(env: Env, fileId: string, mimeType = "aud
 }
 
 
+async function recordTelegramDeliveryFailure(env: Env, stage: string, assetId: string | null, error: unknown) {
+  const detail = (error instanceof Error ? error.message : String(error || "Unknown failure"))
+    .replace(/bot\\d+:[A-Za-z0-9_-]+/g, "[redacted]")
+    .replace(/https?:\\/\\/\\S+/g, "[link omitted]")
+    .slice(0, 240);
+  try {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      stage TEXT NOT NULL,
+      error_message TEXT NOT NULL,
+      token_hash_prefix TEXT,
+      media_asset_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      notified_at TEXT
+    )`).run();
+    await env.DB.prepare("INSERT INTO telegram_media_delivery_diagnostics(stage,error_message,media_asset_id) VALUES(?,?,?)")
+      .bind(stage.slice(0,60),detail || "Unknown failure",assetId).run();
+  } catch (logError) {
+    console.error("MaseNet Telegram delivery diagnostic could not be saved:",logError instanceof Error?logError.message:"unknown error");
+  }
+}
+
 async function deliverVaultDownload(env: Env, chatId: string, rawToken: string): Promise<"delivered"|"invalid"|"failed"> {
   const token = rawToken.toLowerCase();
   if (!/^[a-f0-9]{48}$/.test(token)) return "invalid";
@@ -183,7 +205,7 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
     });
   } catch (error) {
     await releaseClaim();
-    console.error("MaseNet vault delivery failed", error instanceof Error ? error.message : "unknown error");
+    console.error("MaseNet vault delivery failed", error instanceof Error ? error.message : "unknown error");\n    await recordTelegramDeliveryFailure(env,"telegram_copy_message",claim.media_asset_id,error);
     return "failed";
   }
   // Telegram has accepted the copy. Consume the token before writing optional analytics,
