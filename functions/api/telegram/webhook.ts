@@ -130,7 +130,7 @@ async function recordTelegramDeliveryFailure(env: Env, stage: string, assetId: s
     .replace(/https?:\/\/\S+/g, "[link omitted]")
     .slice(0, 240);
   try {
-    await env.DB.prepare(\`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       stage TEXT NOT NULL,
       error_message TEXT NOT NULL,
@@ -138,7 +138,7 @@ async function recordTelegramDeliveryFailure(env: Env, stage: string, assetId: s
       media_asset_id TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       notified_at TEXT
-    )\`).run();
+    )`).run();
     await env.DB.prepare("INSERT INTO telegram_media_delivery_diagnostics(stage,error_message,media_asset_id) VALUES(?,?,?)")
       .bind(stage.slice(0,60),detail || "Unknown failure",assetId).run();
   } catch (logError) {
