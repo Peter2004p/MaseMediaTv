@@ -802,6 +802,41 @@ async function sendChannelGate(env: Env, chatId: string, membership: { masemedia
   await sendMessage(env, chatId, message, { inline_keyboard: rows });
 }
 
+async function handleSupportCategoryCallback(env: Env, callback: any) {
+  const callbackId = String(callback?.id || "");
+  const senderId = String(callback?.from?.id || "");
+  const callbackChatId = String(callback?.message?.chat?.id || "");
+  const category = ({
+    "support:download": "Download issues",
+    "support:file": "File issues",
+    "support:miniapp": "Mini App issues"
+  } as Record<string,string>)[String(callback?.data || "")];
+  const answer = async (message: string) => {
+    if (!callbackId) return;
+    try { await telegramCall(env, "answerCallbackQuery", { callback_query_id: callbackId, text: message.slice(0,180) }); }
+    catch (error) { console.error("MaseNet support callback acknowledgement failed:", error instanceof Error ? error.message : String(error)); }
+  };
+  if (!category || !senderId || senderId !== callbackChatId) {
+    await answer("This support option is invalid. Open Help again.");
+    return json({ ok: true, ignored: "invalid_support_callback" });
+  }
+  const access = await getRequiredChannelMemberships(env, senderId);
+  if (!access.allowed) {
+    await answer("Please confirm both MaseNet channel memberships first.");
+    await sendChannelGate(env, senderId, access.membership, access.errors);
+    return json({ ok: true, verificationRequired: true });
+  }
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_support_sessions (
+    chat_id TEXT PRIMARY KEY, category TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT(datetime('now'))
+  )`).run();
+  await env.DB.prepare(`INSERT INTO telegram_support_sessions(chat_id,category,created_at) VALUES(?,?,datetime('now'))
+    ON CONFLICT(chat_id) DO UPDATE SET category=excluded.category,created_at=datetime('now')`).bind(senderId,category).run();
+  await answer("Support category selected.");
+  await sendMessage(env,senderId,"🛟 " + category + "\n\nPlease describe what happened in your own words. Include the title or episode and exact error if you can. I’ll try to help first and forward it to the support owner if it needs human attention.\n\nPlease don’t send passwords or login codes.");
+  return json({ok:true,supportCategory:category});
+}
+
 async function handleVerificationCallback(env: Env, callback: any) {
   const callbackId = String(callback?.id || "");
   const senderId = String(callback?.from?.id || "");
@@ -836,7 +871,9 @@ const handleTelegramWebhook: PagesFunction<Env> = async ({ request, env }) => {
   let update: any;
   try { update = await request.json(); } catch { return json({ ok: false }, 400); }
   if (update?.callback_query) {
-    if (String(update.callback_query?.data || "").startsWith("epg:")) return handleEpisodePageCallback(env, update.callback_query);
+    const callbackData = String(update.callback_query?.data || "");
+    if (callbackData.startsWith("epg:")) return handleEpisodePageCallback(env, update.callback_query);
+    if (callbackData.startsWith("support:")) return handleSupportCategoryCallback(env, update.callback_query);
     return handleVerificationCallback(env, update.callback_query);
   }
   const channelUpdate = update?.channel_post || update?.edited_channel_post;
@@ -927,6 +964,41 @@ const handleTelegramWebhook: PagesFunction<Env> = async ({ request, env }) => {
     }
   }
 
+  if (chatType === "private" && text && !text.startsWith("/")) {
+    try {
+      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_support_sessions (
+        chat_id TEXT PRIMARY KEY, category TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT(datetime('now'))
+      )`).run();
+      const session = await env.DB.prepare("SELECT category FROM telegram_support_sessions WHERE chat_id=?").bind(chatId).first<{category:string}>();
+      if (session?.category) {
+        await env.DB.prepare("DELETE FROM telegram_support_sessions WHERE chat_id=?").bind(chatId).run();
+        const category = String(session.category).slice(0,80);
+        const history = await loadTelegramConversationMemory(env,chatId).catch(()=>[]);
+        let answer = "";
+        try {
+          answer = await makeAIReply(env,"The user selected the support category: "+category+". Their issue is: "+text,String(chat?.first_name||""),false,history);
+        } catch(error) { console.error("MaseNet guided support AI failed:",error instanceof Error?error.message:String(error)); }
+        if (!answer.trim()) answer = "I’m sorry you’re having trouble with "+category.toLowerCase()+". I couldn’t diagnose it just now, so I’ll forward the details for human support.";
+        const explicitHuman = /\b(?:human|real person|live agent|support agent|talk to (?:someone|a person|the owner|admin)|contact (?:support|the owner|admin)|escalate|tell the owner|notify the owner|report this issue)\b/i.test(text);
+        const repeated = /\b(?:still|again|same issue|not fixed|tried (?:that|everything)|already retried|second time|keeps failing)\b/i.test(text);
+        const unresolved = /\b(?:couldn.t resolve|unable to diagnose|can.t diagnose|couldn.t verify|please try again later|couldn.t get a full answer)\b/i.test(answer);
+        let handoff: SupportHandoffResult = "not_needed";
+        let finalText = answer.slice(0,3000);
+        if (explicitHuman || repeated || unresolved) {
+          handoff = await notifyOwnerOfSupportIssue(env,chatId,chat,category+": "+text);
+          if (handoff==="notified") finalText += "\n\n🛟 I’ve sent your issue summary to the MaseNet support owner.";
+          else if (handoff==="duplicate") finalText += "\n\n🛟 This issue was already forwarded recently.";
+          else if (handoff==="unavailable") finalText += "\n\nI can’t reach the support owner right now, so this has not been escalated.";
+          else finalText += "\n\nI couldn’t confirm that the owner was notified. Please try again later.";
+        } else finalText += "\n\nIf that doesn’t solve it, reply “still not working” and I’ll forward it for human support.";
+        await saveTelegramConversationTurn(env,chatId,category+": "+text,finalText).catch(()=>{});
+        await sendMessage(env,chatId,finalText,keyboard);
+        return json({ok:true,guidedSupport:category,ownerNotification:handoff});
+      }
+    } catch(error) { console.error("MaseNet guided support session lookup failed:",error instanceof Error?error.message:String(error)); }
+  }
+
   if (chatType === "private") {
     const startMatch = text.match(/^\/start(?:@\w+)?(?:\s+([\w-]+))?$/i);
     if (startMatch) {
@@ -956,6 +1028,16 @@ const handleTelegramWebhook: PagesFunction<Env> = async ({ request, env }) => {
           await sendMessage(env, chatId, "I couldn't deliver this file just now. Your download link has been kept available so you can retry. If it still fails, return to MaseNet and request a fresh link.", retryMarkup);
         }
         return json({ ok: true, vaultDelivery: delivery });
+      }
+      if (startPayload === "help") {
+        await sendMessage(env,chatId,"🛟 <b>MaseNet Help Centre</b>\n\nChoose the area you need help with. I’ll ask you to describe the problem, then try to troubleshoot it.",{
+          inline_keyboard:[
+            [{text:"⬇️ Download Issues",callback_data:"support:download"}],
+            [{text:"📁 File Issues",callback_data:"support:file"}],
+            [{text:"📱 Mini App Issues",callback_data:"support:miniapp"}]
+          ]
+        },"HTML");
+        return json({ok:true,helpMenu:true});
       }
       const disablesAlerts = startPayload === "alerts_off";
       const active = disablesAlerts ? 0 : 1;

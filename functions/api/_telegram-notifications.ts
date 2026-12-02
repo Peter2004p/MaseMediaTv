@@ -107,10 +107,16 @@ export async function sendTelegramTitleNotifications(
           "5. Choose your preferred quality: 480p, 720p, 1080p or 4K (when available).\n" +
           "6. Tap Continue to Download.\n" +
           "7. Your download will be sent to your MaseNet Telegram bot chat.\n\n" +
-          "If it takes a little while, please wait for the bot to finish preparing your download.";
+          "If it takes a little while, please wait for the bot to finish preparing your download.\n\n" +
+          "Tutorial: https://t.me/Ongoing_drama_list/32";
         const individualText = "🍿 NEW EPISODE OUT!\n\n" + titleLine + "\n\n" + downloadGuide;
         let individualMessage: { message_id?: number; chat?: { username?: string } } = {};
-        const downloadButton = { inline_keyboard: [[{ text: "⬇️ Download in MaseNet", url: episodeMiniAppLink }]] };
+        const ongoingMiniAppLink = "https://t.me/" + botUsername + "?startapp=home";
+        const helpBotLink = "https://t.me/" + botUsername + "?start=help";
+        const downloadButton = { inline_keyboard: [
+          [{ text: "⬇️ Download in MaseNet", url: episodeMiniAppLink }],
+          [{ text: "📺 Ongoing", url: ongoingMiniAppLink }, { text: "🛟 Help", url: helpBotLink }]
+        ] };
         if (poster.startsWith("https://")) {
           try {
             individualMessage = await api("sendPhoto", {
@@ -131,11 +137,6 @@ export async function sendTelegramTitleNotifications(
         }
         const channelUsername = String(individualChat.username || channelInput.replace(/^@/, ""));
         const messageId = Number(individualMessage.message_id || 0);
-        const channelPostUrl = channelUsername && messageId
-          ? "https://t.me/" + channelUsername + "/" + messageId
-          : individualChatId.startsWith("-100") && messageId
-            ? "https://t.me/c/" + individualChatId.slice(4) + "/" + messageId
-            : "https://t.me/" + channelUsername;
         await env.DB.prepare("INSERT OR REPLACE INTO telegram_episode_channel_entries (title_id,season,episode,channel_id,channel_username,message_id) VALUES (?,?,?,?,?,?)")
           .bind(String(title.id || title.name || "unknown"), season, episode, individualChatId, channelUsername, messageId).run();
         const indexText = "⬇️ <b>HOW TO DOWNLOAD YOUR EPISODES</b>\n\n" +
@@ -161,19 +162,17 @@ export async function sendTelegramTitleNotifications(
             await api("pinChatMessage", { chat_id: individualChatId, message_id: Number(indexMessage.message_id), disable_notification: true }).catch(() => ({}));
           }
         }
-        const mainText = "🔔 NEW EPISODE OUT!\n\n" + titleLine + "\n\nOpen the channel post for the episode update.";
         for (const mainChannel of mainChannels) {
           try {
-            const channelPostButton = { inline_keyboard: [[{ text: "📢 Channel Post", url: channelPostUrl }]] };
             if (poster.startsWith("https://")) {
               await api("sendPhoto", {
-                chat_id: mainChannel, photo: poster, caption: mainText,
-                reply_markup: channelPostButton
+                chat_id: mainChannel, photo: poster, caption: individualText.slice(0, 1024),
+                reply_markup: downloadButton
               });
             } else {
               await api("sendMessage", {
-                chat_id: mainChannel, text: mainText,
-                reply_markup: channelPostButton
+                chat_id: mainChannel, text: individualText,
+                reply_markup: downloadButton
               });
             }
           } catch (mainError) {
