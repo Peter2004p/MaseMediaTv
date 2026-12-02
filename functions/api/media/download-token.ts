@@ -35,7 +35,7 @@ async function recordDownloadFailure(env: Env, stage: string, assetId: string, e
         "Media asset: "+assetId,
         "Reason: "+(detail || "Unknown failure"),
         "Diagnostic: #"+row.id
-      ].join("\\n"),disable_web_page_preview:true})
+      ].join("\n"),disable_web_page_preview:true})
     });
     const result = await response.json().catch(()=>({})) as {ok?:boolean};
     if (response.ok && result.ok) {
