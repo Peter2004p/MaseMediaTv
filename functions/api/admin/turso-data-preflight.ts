@@ -1,9 +1,10 @@
 import { createClient } from "@libsql/client/web";
-import { json, requireOwner, type Env } from "../auth/_shared";
+import { cookie, json, ownerEmail, sha256, type Env } from "../auth/_shared";
 
 type PreflightEnv = Env & {
   TURSO_URL?: string;
   TURSO_AUTH_TOKEN?: string;
+  ADMIN_EMAIL?: string;
 };
 
 type TableRow = { name: string };
@@ -32,8 +33,21 @@ export const onRequestGet = async ({
   request: Request;
   env: PreflightEnv;
 }) => {
-  const gate = await requireOwner(request, env);
-  if (gate.response) return gate;
+  // Read-only owner authentication; avoid role-bootstrap helpers that may write on GET.
+  const sessionToken = cookie(request, "masetv_session");
+  if (!sessionToken) return json({ error: "Owner sign-in required" }, 401);
+
+  const owner = ownerEmail(env);
+  const admin = await env.DB.prepare(`
+    SELECT a.id
+    FROM admin_sessions s
+    JOIN admins a ON a.id=s.admin_id
+    JOIN admin_roles r ON lower(r.email)=lower(a.email)
+    WHERE s.id_hash=? AND s.expires_at > datetime('now')
+      AND lower(a.email)=? AND r.role='owner'
+  `).bind(await sha256(sessionToken), owner).first<{ id: string }>();
+
+  if (!admin) return json({ error: "MaseNet owner access required" }, 403);
 
   const url = env.TURSO_URL?.trim();
   const authToken = env.TURSO_AUTH_TOKEN?.trim();
