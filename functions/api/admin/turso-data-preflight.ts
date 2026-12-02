@@ -39,9 +39,10 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: Pr
     }
 
     stage = "count-application-rows";
-    // SQLite/libSQL limits compound SELECT terms. Count at most eight tables
-    // per statement, processing batches sequentially to stay under Worker limits.
-    const batchSize = 8;
+    // D1's compound-SELECT limit is lower than the previous batch size.
+    // Three tables per statement keeps each UNION small while reducing the
+    // number of database subrequests below the Worker invocation limit.
+    const batchSize = 3;
     const d1Counts = new Map<string, number>();
     const tursoCounts = new Map<string, number>();
     for (let offset = 0; offset < d1Names.length; offset += batchSize) {
