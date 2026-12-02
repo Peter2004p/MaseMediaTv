@@ -6,6 +6,15 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const gate = await requireOwner(request, env);
   if (gate.response) return gate.response;
   try {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      stage TEXT NOT NULL,
+      error_message TEXT NOT NULL,
+      token_hash_prefix TEXT,
+      media_asset_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      notified_at TEXT
+    )`).run();
     const rows = await env.DB.prepare(
       "SELECT id,stage,error_message,token_hash_prefix,media_asset_id,created_at FROM telegram_media_delivery_diagnostics ORDER BY id DESC LIMIT 50"
     ).all();

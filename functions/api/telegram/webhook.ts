@@ -124,6 +124,52 @@ async function transcribeTelegramVoice(env: Env, fileId: string, mimeType = "aud
 }
 
 
+const downloadAlertCooldown = new Map<string, number>();
+async function notifyOwnerOfDownloadDeliveryFailure(env: Env, chat: any, issue: string) {
+  const ownerChatId = String(env.ADMIN_TELEGRAM_CHAT_ID || "").trim();
+  if (!ownerChatId || !telegramBotToken(env)) return;
+  const username = String(chat?.username || "").replace(/^@/, "").slice(0,64);
+  const displayName = [chat?.first_name,chat?.last_name].filter(Boolean).join(" ").slice(0,80) || "Telegram user";
+  const key = (username || displayName).toLowerCase() + ":" + issue.slice(0,80);
+  const now = Date.now();
+  if ((downloadAlertCooldown.get(key) || 0) > now) return;
+  downloadAlertCooldown.set(key,now+15*60*1000);
+  if (downloadAlertCooldown.size > 500) {
+    for (const [entry,expiry] of downloadAlertCooldown) if (expiry <= now) downloadAlertCooldown.delete(entry);
+  }
+  try {
+    await telegramCall(env,"sendMessage",{
+      chat_id:ownerChatId,
+      text:["⚠️ MaseNet Telegram download failed","User: "+displayName,"Telegram: "+(username?"@"+username:"not set"),"Issue: "+issue].join("\n"),
+      disable_web_page_preview:true
+    });
+  } catch (error) {
+    console.error("MaseNet Telegram download owner alert failed:",error instanceof Error?error.message:"unknown error");
+  }
+}
+
+async function recordTelegramDeliveryFailure(env: Env, stage: string, assetId: string | null, error: unknown) {
+  const detail = (error instanceof Error ? error.message : String(error || "Unknown failure"))
+    .replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]")
+    .replace(/https?:\/\/\S+/g, "[link omitted]")
+    .slice(0, 240);
+  try {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      stage TEXT NOT NULL,
+      error_message TEXT NOT NULL,
+      token_hash_prefix TEXT,
+      media_asset_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      notified_at TEXT
+    )`).run();
+    await env.DB.prepare("INSERT INTO telegram_media_delivery_diagnostics(stage,error_message,media_asset_id) VALUES(?,?,?)")
+      .bind(stage.slice(0,60),detail || "Unknown failure",assetId).run();
+  } catch (logError) {
+    console.error("MaseNet Telegram delivery diagnostic could not be saved:",logError instanceof Error?logError.message:"unknown error");
+  }
+}
+
 async function deliverVaultDownload(env: Env, chatId: string, rawToken: string): Promise<"delivered"|"invalid"|"failed"> {
   const token = rawToken.toLowerCase();
   if (!/^[a-f0-9]{48}$/.test(token)) return "invalid";
@@ -184,6 +230,7 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
   } catch (error) {
     await releaseClaim();
     console.error("MaseNet vault delivery failed", error instanceof Error ? error.message : "unknown error");
+    await recordTelegramDeliveryFailure(env,"telegram_copy_message",claim.media_asset_id,error);
     return "failed";
   }
   // Telegram has accepted the copy. Consume the token before writing optional analytics,
@@ -266,6 +313,7 @@ async function deliverVaultAssetDirect(env: Env, chatId: string, rawAssetId: str
     const message = error instanceof Error ? error.message : String(error || "Unknown error");
     console.error("MaseNet @MaseTv_Bot direct vault delivery failed:",
       message.replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]").slice(0, 200));
+    await recordTelegramDeliveryFailure(env,"direct_vault_delivery",assetId,error);
     return "failed";
   }
 }
@@ -854,6 +902,7 @@ const handleTelegramWebhook: PagesFunction<Env> = async ({ request, env }) => {
         } else if (delivery === "unavailable") {
           await sendMessage(env, chatId, "This media is unavailable or is not approved for distribution. Please return to MaseNet and request an available download.");
         } else {
+          if (delivery === "failed") await notifyOwnerOfDownloadDeliveryFailure(env, update.message?.from || {}, "Direct-vault delivery failed for media asset " + startPayload.slice(6) + ". Check the owner diagnostics page.");
           const retryMarkup = { inline_keyboard: [[{ text: "🔄 Retry this download", url: "https://t.me/MaseTv_Bot?start=media_" + startPayload.slice(6) }]] };
           await sendMessage(env, chatId, "I couldn't deliver this file just now. You can retry this link shortly. If the problem continues, return to MaseNet and request a fresh download.", retryMarkup);
         }
@@ -866,6 +915,7 @@ const handleTelegramWebhook: PagesFunction<Env> = async ({ request, env }) => {
         } else if (delivery === "invalid") {
           await sendMessage(env, chatId, "This download link is invalid, expired, or has already been used. Please return to MaseNet and request a fresh download link.");
         } else {
+          if (delivery === "failed") await notifyOwnerOfDownloadDeliveryFailure(env, update.message?.from || {}, "Token-based file delivery failed. Check the owner diagnostics page.");
           const retryMarkup = { inline_keyboard: [[{ text: "🔄 Retry this download", url: "https://t.me/MaseTv_Bot?start=dl_" + startPayload.slice(3) }]] };
           await sendMessage(env, chatId, "I couldn't deliver this file just now. Your download link has been kept available so you can retry. If it still fails, return to MaseNet and request a fresh link.", retryMarkup);
         }
