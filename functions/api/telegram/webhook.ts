@@ -210,7 +210,24 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
       vault_chat_id:string;vault_message_id:number;title:string;media_kind:string;
       season:number;episode:number;quality:string;file_name:string;catalog_title:string
     }>();
-    if (!asset?.vault_chat_id || !asset.vault_message_id) {
+    if (!asset) {
+      await recordTelegramDeliveryFailure(
+        env,
+        "vault_asset_lookup_missing",
+        claim.media_asset_id,
+        new Error("The claimed download token references an asset that is missing, unpublished, or no longer rights-confirmed.")
+      );
+      await releaseClaim();
+      return "failed";
+    }
+    if (!asset.vault_chat_id || !Number.isFinite(Number(asset.vault_message_id)) || Number(asset.vault_message_id) <= 0) {
+      const missingField = !asset.vault_chat_id ? "vault_chat_id" : "vault_message_id";
+      await recordTelegramDeliveryFailure(
+        env,
+        "vault_message_reference_missing",
+        claim.media_asset_id,
+        new Error("The published asset is missing a valid " + missingField + "; Telegram copyMessage was not attempted.")
+      );
       await releaseClaim();
       return "failed";
     }
