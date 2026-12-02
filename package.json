@@ -18,6 +18,12 @@
     "@capacitor/app": "^7.0.0",
     "@capacitor/browser": "^7.0.0"
   },
+  "overrides": {
+    "@babel/core": "7.29.7",
+    "@babel/code-frame": "7.29.7",
+    "@babel/helper-compilation-targets": "7.29.7",
+    "@babel/helper-string-parser": "7.29.7"
+  },
   "devDependencies": {
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
