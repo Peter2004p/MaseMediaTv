@@ -4,8 +4,8 @@ interface Env { DB: D1Database; TELEGRAM_BOT_TOKEN?: string; ADMIN_TELEGRAM_CHAT
 
 async function recordDownloadFailure(env: Env, stage: string, assetId: string, error: unknown) {
   const detail = (error instanceof Error ? error.message : String(error || "Unknown failure"))
-    .replace(/bot\\d+:[A-Za-z0-9_-]+/g, "[redacted]")
-    .replace(/https?:\\/\\/\\S+/g, "[link omitted]")
+    .replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]")
+    .replace(/https?:\/\/\S+/g, "[link omitted]")
     .slice(0, 240);
   let diagnosticId: number | null = null;
   try {
@@ -27,7 +27,7 @@ async function recordDownloadFailure(env: Env, stage: string, assetId: string, e
         chat_id: owner,
         text: ["⚠️ MaseNet permanent download link preparation failed", "Stage: " + stage,
           "Media asset: " + assetId, "Reason: " + detail,
-          diagnosticId ? "Diagnostic: #" + diagnosticId : "Diagnostic could not be saved"].join("\\n"),
+          diagnosticId ? "Diagnostic: #" + diagnosticId : "Diagnostic could not be saved"].join("\n"),
         disable_web_page_preview: true
       })
     });
