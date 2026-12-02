@@ -126,8 +126,8 @@ async function transcribeTelegramVoice(env: Env, fileId: string, mimeType = "aud
 
 async function recordTelegramDeliveryFailure(env: Env, stage: string, assetId: string | null, error: unknown) {
   const detail = (error instanceof Error ? error.message : String(error || "Unknown failure"))
-    .replace(/bot\\d+:[A-Za-z0-9_-]+/g, "[redacted]")
-    .replace(/https?:\\/\\/\\S+/g, "[link omitted]")
+    .replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]")
+    .replace(/https?:\/\/\S+/g, "[link omitted]")
     .slice(0, 240);
   try {
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
@@ -205,7 +205,8 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
     });
   } catch (error) {
     await releaseClaim();
-    console.error("MaseNet vault delivery failed", error instanceof Error ? error.message : "unknown error");\n    await recordTelegramDeliveryFailure(env,"telegram_copy_message",claim.media_asset_id,error);
+    console.error("MaseNet vault delivery failed", error instanceof Error ? error.message : "unknown error");
+    await recordTelegramDeliveryFailure(env,"telegram_copy_message",claim.media_asset_id,error);
     return "failed";
   }
   // Telegram has accepted the copy. Consume the token before writing optional analytics,
@@ -287,7 +288,7 @@ async function deliverVaultAssetDirect(env: Env, chatId: string, rawAssetId: str
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error || "Unknown error");
     console.error("MaseNet @MaseTv_Bot direct vault delivery failed:",
-      message.replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]").slice(0, 200));
+    .replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]")
     await recordTelegramDeliveryFailure(env,"direct_vault_delivery",assetId,error);
     return "failed";
   }
@@ -345,7 +346,7 @@ type SupportHandoffResult = "not_needed" | "notified" | "duplicate" | "unavailab
 async function notifyOwnerOfSupportIssue(env: Env, chatId: string, chat: any, issueText: string): Promise<Exclude<SupportHandoffResult,"not_needed">> {
   const ownerChatId = String(env.ADMIN_TELEGRAM_CHAT_ID || "").trim();
   if (!ownerChatId || ownerChatId === chatId || !telegramBotToken(env)) return "unavailable";
-  const normalized = issueText.normalize("NFKC").toLowerCase().replace(/https?:\/\/\S+/g, " ").replace(/\s+/g, " ").trim().slice(0, 700);
+    .replace(/https?:\/\/\S+/g, "[link omitted]")
   if (!normalized) return "failed";
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
   const issueHash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -369,7 +370,7 @@ async function notifyOwnerOfSupportIssue(env: Env, chatId: string, chat: any, is
     const safeSummary = String(issueText || "")
       .replace(/\b(password|passcode|otp|verification code|api key|secret)\b\s*[:=]?\s*\S+/gi, "$1: [redacted]")
       .replace(/dl_[a-f0-9]{48}/gi, "[download token redacted]")
-      .replace(/https?:\/\/\S+/gi, "[link omitted]")
+    .replace(/https?:\/\/\S+/g, "[link omitted]")
       .replace(/[\r\n\t]+/g, " ")
       .slice(0, 600);
     const inserted = await env.DB.prepare(`INSERT OR IGNORE INTO telegram_support_escalations
@@ -675,7 +676,7 @@ async function makeAIReply(env: Env, message: string, firstName: string, authent
     const errorBody = await response.text().catch(() => "");
     console.error("Telegram AI request failed", response.status, errorBody.slice(0, 500));
     const fallback = await generateMaseNetFallback(env, String(buildAIRequest(requestModel).instructions), message, requiresLiveWebResearch(message));
-    if (fallback) return fallback.text.replace(/https?:\/\/(?:www\.)?masetv-cloudflare-migration\.pages\.dev[^\s<>]*/gi, "").trim().slice(0,3500);
+    .replace(/https?:\/\/\S+/g, "[link omitted]")
     throw new Error("All configured AI providers failed");
   }
   const data = await response.json() as { output_text?: string; output?: Array<{type?:string;action?:{sources?:Array<{url?:string}>};content?:Array<{type?:string;text?:string;annotations?:Array<{type?:string;url?:string;title?:string}>}>}> };
@@ -691,11 +692,11 @@ async function makeAIReply(env: Env, message: string, firstName: string, authent
   if (!answer.trim() || (requiresLiveWebResearch(message) && !sourceList.length)) {
     const fallback = await generateMaseNetFallback(env, String(buildAIRequest(requestModel).instructions), message, requiresLiveWebResearch(message));
     if (fallback && (!requiresLiveWebResearch(message) || (fallback.sources?.length || 0) > 0))
-      return fallback.text.replace(/https?:\/\/(?:www\.)?masetv-cloudflare-migration\.pages\.dev[^\s<>]*/gi, "").trim().slice(0,3000) + (fallback.sources?.length ? "\\n\\nSources:\\n" + fallback.sources.join("\\n") : "");
+    .replace(/https?:\/\/\S+/g, "[link omitted]")
     if (requiresLiveWebResearch(message)) return "I couldn't verify the latest information from live sources just now. I won't guess a release date. Please try again shortly.";
     if (!answer.trim()) throw new Error("All configured AI providers returned an empty reply");
   }
-  return answer.trim().replace(/https?:\/\/(?:www\.)?masetv-cloudflare-migration\.pages\.dev[^\s<>]*/gi, "").replace(/https?:\/\/masenet\.floot\.app[^\s<>]*/gi, "").trim().slice(0, 3000) + (sourceList.length ? "\\n\\nSources:\\n" + sourceList.join("\\n") : "");
+    .replace(/https?:\/\/\S+/g, "[link omitted]")
 }
 function chatTitle(chat: any) { return String(chat?.title || [chat?.first_name, chat?.last_name].filter(Boolean).join(" ") || chat?.username || "Telegram user").slice(0, 160); }
 
