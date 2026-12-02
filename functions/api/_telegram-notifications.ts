@@ -107,10 +107,16 @@ export async function sendTelegramTitleNotifications(
           "5. Choose your preferred quality: 480p, 720p, 1080p or 4K (when available).\n" +
           "6. Tap Continue to Download.\n" +
           "7. Your download will be sent to your MaseNet Telegram bot chat.\n\n" +
-          "If it takes a little while, please wait for the bot to finish preparing your download.";
+          "If it takes a little while, please wait for the bot to finish preparing your download.\n\n" +
+          "Tutorial: https://t.me/Ongoing_drama_list/32";
         const individualText = "🍿 NEW EPISODE OUT!\n\n" + titleLine + "\n\n" + downloadGuide;
         let individualMessage: { message_id?: number; chat?: { username?: string } } = {};
-        const downloadButton = { inline_keyboard: [[{ text: "⬇️ Download in MaseNet", url: episodeMiniAppLink }]] };
+        const ongoingMiniAppLink = "https://t.me/" + botUsername + "?startapp=home";
+        const helpBotLink = "https://t.me/" + botUsername + "?start=help";
+        const downloadButton = { inline_keyboard: [
+          [{ text: "⬇️ Download in MaseNet", url: episodeMiniAppLink }],
+          [{ text: "📺 Ongoing", url: ongoingMiniAppLink }, { text: "🛟 Help", url: helpBotLink }]
+        ] };
         if (poster.startsWith("https://")) {
           try {
             individualMessage = await api("sendPhoto", {
