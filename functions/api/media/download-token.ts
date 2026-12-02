@@ -1,6 +1,50 @@
 import { json } from "../auth/_shared";
 
-interface Env { DB: D1Database; }
+interface Env { DB: D1Database; TELEGRAM_BOT_TOKEN?: string; ADMIN_TELEGRAM_CHAT_ID?: string; }
+
+async function recordDownloadFailure(env: Env, stage: string, assetId: string, error: unknown) {
+  const detail = (error instanceof Error ? error.message : String(error || "Unknown error"))
+    .replace(/bot\\d+:[A-Za-z0-9_-]+/g, "[redacted]")
+    .replace(/https?:\\/\\/\\S+/g, "[link omitted]")
+    .slice(0, 240);
+  try {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      stage TEXT NOT NULL,
+      error_message TEXT NOT NULL,
+      token_hash_prefix TEXT,
+      media_asset_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      notified_at TEXT
+    )`).run();
+    const row = await env.DB.prepare(
+      "INSERT INTO telegram_media_delivery_diagnostics(stage,error_message,media_asset_id) VALUES(?,?,?) RETURNING id"
+    ).bind(stage.slice(0,60), detail || "Unknown failure", assetId).first<{id:number}>();
+    const owner = String(env.ADMIN_TELEGRAM_CHAT_ID || "").trim();
+    const token = String(env.TELEGRAM_BOT_TOKEN || "").trim();
+    if (!owner || !token || !row?.id) return;
+    const recent = await env.DB.prepare(
+      "SELECT id FROM telegram_media_delivery_diagnostics WHERE stage=? AND media_asset_id=? AND notified_at IS NOT NULL AND created_at >= datetime('now','-15 minutes') LIMIT 1"
+    ).bind(stage.slice(0,60),assetId).first<{id:number}>();
+    if (recent) return;
+    const response = await fetch("https://api.telegram.org/bot"+token+"/sendMessage", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({chat_id:owner,text:[
+        "⚠️ MaseNet download preparation failed",
+        "Stage: "+stage,
+        "Media asset: "+assetId,
+        "Reason: "+(detail || "Unknown failure"),
+        "Diagnostic: #"+row.id
+      ].join("\\n"),disable_web_page_preview:true})
+    });
+    const result = await response.json().catch(()=>({})) as {ok?:boolean};
+    if (response.ok && result.ok) {
+      await env.DB.prepare("UPDATE telegram_media_delivery_diagnostics SET notified_at=datetime('now') WHERE id=?").bind(row.id).run();
+    }
+  } catch (logError) {
+    console.error("MaseNet download failure diagnostic could not be saved:",logError instanceof Error?logError.message:"unknown error");
+  }
+}
 const sha256 = async (value:string) => {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map((x)=>x.toString(16).padStart(2,"0")).join("");
@@ -45,7 +89,7 @@ export const onRequestPost: PagesFunction<Env> = async ({request,env}) => {
       .catch((cleanupError) => console.warn("MaseNet download token cleanup deferred:", cleanupError instanceof Error ? cleanupError.message : "unknown error"));
     return json({ok:true,telegramUrl:"https://t.me/MaseTv_Bot?start=dl_"+token,expiresInSeconds:600});
   } catch (error) {
-    console.error("MaseNet download token creation failed at",stage,":",error instanceof Error?error.message:"unknown error");
+    console.error("MaseNet download token creation failed at",stage,":",error instanceof Error?error.message:"unknown error");\n    await recordDownloadFailure(env,stage,assetId,error);
     return json({ok:false,error:"MaseNet could not prepare this download. Please try again shortly.",code:"DOWNLOAD_PREPARE_FAILED"},503);
   }
 };
