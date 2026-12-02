@@ -70,6 +70,7 @@ export async function sendTelegramTitleNotifications(
     const individualChatId = String(individualChat.id || "");
     if (!individualChatId) throw new Error("Telegram did not return the individual channel ID.");
     const poster = String(title.posterUrl || "").trim();
+    const botUsername = "MaseTv_Bot";
     const titleName = String(title.name || "Untitled").trim().slice(0, 180);
     const episodeMiniAppUrl = (season: number, episode: number) => "https://t.me/MaseTv_Bot?startapp=" + encodeURIComponent("episode_" + String(title.id || "") + "_" + season + "_" + episode);
     // Main audience channels receive a pointer to the original episode channel post.
