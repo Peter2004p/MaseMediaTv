@@ -6,20 +6,6 @@ type TableRow = { name: string };
 type CountRow = { table: string; d1: number; turso: number; difference: number };
 const quoteIdentifier = (value: string) => `"${value.replace(/"/g, '""')}"`;
 
-async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
-  const output = new Array<R>(items.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (true) {
-      const index = next++;
-      if (index >= items.length) return;
-      output[index] = await work(items[index]);
-    }
-  });
-  await Promise.all(workers);
-  return output;
-}
-
 export const onRequestGet = async ({ request, env }: { request: Request; env: PreflightEnv }) => {
   const sessionToken = cookie(request, "masetv_session");
   if (!sessionToken) return json({ error: "Owner sign-in required" }, 401);
@@ -53,29 +39,31 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: Pr
     }
 
     stage = "count-application-rows";
-    // Build one bounded UNION ALL statement per database. This avoids 74
-    // separate D1/Turso requests, which exceed the Pages Worker subrequest cap.
-    const countSql = d1Names.map(table =>
-      `SELECT '${table.replace(/'/g, "''")}' AS table_name, COUNT(*) AS row_count FROM ${quoteIdentifier(table)}`
-    ).join(" UNION ALL ");
-    const [d1CountsResult, tursoCountsResult] = await Promise.all([
-      env.DB.prepare(countSql).all<{ table_name: string; row_count: number }>(),
-      client.execute(countSql)
-    ]);
-    const toCountMap = (items: Array<{ table_name: string; row_count: unknown }>) => {
-      const counts = new Map<string, number>();
-      for (const item of items) {
+    // SQLite/libSQL limits compound SELECT terms. Count at most eight tables
+    // per statement, processing batches sequentially to stay under Worker limits.
+    const batchSize = 8;
+    const d1Counts = new Map<string, number>();
+    const tursoCounts = new Map<string, number>();
+    for (let offset = 0; offset < d1Names.length; offset += batchSize) {
+      const batch = d1Names.slice(offset, offset + batchSize);
+      const countSql = batch.map(table =>
+        `SELECT '${table.replace(/'/g, "''")}' AS table_name, COUNT(*) AS row_count FROM ${quoteIdentifier(table)}`
+      ).join(" UNION ALL ");
+      const [d1Result, tursoResult] = await Promise.all([
+        env.DB.prepare(countSql).all<{ table_name: string; row_count: number }>(),
+        client.execute(countSql)
+      ]);
+      for (const item of d1Result.results || []) {
         const count = Number(item.row_count ?? 0);
-        if (!Number.isSafeInteger(count) || count < 0) throw new Error("A table returned an invalid row count.");
-        counts.set(item.table_name, count);
+        if (!Number.isSafeInteger(count) || count < 0) throw new Error("D1 returned an invalid row count.");
+        d1Counts.set(item.table_name, count);
       }
-      return counts;
-    };
-    const d1Counts = toCountMap(d1CountsResult.results || []);
-    const tursoCounts = toCountMap(tursoCountsResult.rows.map(row => ({
-      table_name: String(row.table_name),
-      row_count: row.row_count
-    })));
+      for (const item of tursoResult.rows) {
+        const count = Number(item.row_count ?? 0);
+        if (!Number.isSafeInteger(count) || count < 0) throw new Error("Turso returned an invalid row count.");
+        tursoCounts.set(String(item.table_name), count);
+      }
+    }
     const rows: CountRow[] = d1Names.map(table => {
       if (!d1Counts.has(table) || !tursoCounts.has(table)) throw new Error(`A row count was missing for table ${table}.`);
       const d1 = d1Counts.get(table)!;
