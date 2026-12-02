@@ -4,8 +4,8 @@ interface Env { DB: D1Database; TELEGRAM_BOT_TOKEN?: string; ADMIN_TELEGRAM_CHAT
 
 async function recordDownloadFailure(env: Env, stage: string, assetId: string, error: unknown) {
   const detail = (error instanceof Error ? error.message : String(error || "Unknown error"))
-    .replace(/bot\\d+:[A-Za-z0-9_-]+/g, "[redacted]")
-    .replace(/https?:\\/\\/\\S+/g, "[link omitted]")
+    .replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]")
+    .replace(/https?:\/\/\S+/g, "[link omitted]")
     .slice(0, 240);
   try {
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
