@@ -142,3 +142,55 @@ export const onRequestPost = async ({
     client.close();
   }
 };
+
+
+export const onRequestGet = async ({
+  request,
+  env
+}: {
+  request: Request;
+  env: SchemaEnv;
+}) => {
+  const gate = await requireOwner(request, env);
+  if (gate.response) return gate;
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MaseNet · Turso schema setup</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#080a09;color:#f4f0e8}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box}
+main{width:min(100%,520px);padding:28px;border:1px solid #39372f;border-radius:22px;background:#111310}
+h1{font-size:23px;margin:0 0 12px}p{color:#bdb9af;line-height:1.55}
+button{width:100%;padding:15px;border:0;border-radius:12px;background:#d8c18a;color:#15130f;font-weight:700;font-size:16px}
+button:disabled{opacity:.55}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#d8c18a}
+small{color:#aaa}
+</style>
+</head>
+<body><main>
+<h1>MaseNet · Prepare Turso database</h1>
+<p>This creates the empty database structure only: 74 tables and 30 indexes, copied from the live D1 schema.</p>
+<p><strong>No application records will be copied or deleted.</strong> D1 remains MaseNet's active database. The target must be completely empty or the operation will refuse to proceed.</p>
+<button id="create">Create empty Turso schema</button>
+<p id="status" role="status">Only continue if you are signed in as the MaseNet owner.</p>
+<pre id="result"></pre>
+<small>This action is protected by owner authentication and a server-side empty-target check.</small>
+</main>
+<script>
+const button=document.getElementById("create");
+button.addEventListener("click",async()=>{
+ if(!confirm("Create 74 tables and 30 indexes in the empty Turso database? No application records will be copied."))return;
+ button.disabled=true;
+ document.getElementById("status").textContent="Creating and verifying schema…";
+ try{
+  const response=await fetch(location.pathname,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:"CREATE_MASENET_TURSO_SCHEMA"})});
+  const data=await response.json();
+  document.getElementById("result").textContent=JSON.stringify(data,null,2);
+  document.getElementById("status").textContent=response.ok&&data.status==="schema-created"?"Schema created and verified.":"The operation did not complete successfully. Do not retry until the result is reviewed.";
+ }catch(error){document.getElementById("status").textContent="Request failed. Do not retry until the target schema is checked.";document.getElementById("result").textContent=String(error)}
+});
+</script></body></html>`;
+  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+};
