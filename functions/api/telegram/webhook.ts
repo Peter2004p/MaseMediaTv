@@ -187,10 +187,9 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
           substr(used_at,1,11)='processing:' AND
           CAST(substr(used_at,12) AS INTEGER) < unixepoch()-120
         ))
-        AND media_asset_id IN (
-          SELECT id FROM telegram_media_assets
-          WHERE status='published' AND rights_confirmed=1
-        )
+        -- Asset eligibility is checked immediately after claiming so missing or unpublished
+        -- vault records can be diagnosed. The following SELECT still enforces published
+        -- and rights-confirmed status before any Telegram delivery is attempted.
       RETURNING media_asset_id
     `).bind(claimMarker, tokenHash).first<{media_asset_id:string}>();
     if (!claim?.media_asset_id) return "invalid";
