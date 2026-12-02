@@ -50,6 +50,13 @@ async function ensureSubscribers(env: Env) {
     throw error;
   }
 }
+async function telegramCall(env: Env, method: string, payload: unknown) {
+  const botToken = telegramBotToken(env);
+  if (!botToken) throw new Error("Telegram bot token is not configured.");
+  const response = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
+  });
+  const data = await response.json().catch(() => ({})) as { ok?: boolean; description?: string };
   if (!response.ok || !data.ok) throw new Error(data.description || `Telegram ${method} failed`);
   return data;
 }
