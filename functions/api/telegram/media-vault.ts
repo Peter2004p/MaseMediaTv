@@ -53,6 +53,8 @@ const reply = (env: Env, chatId: string | number, text: string, markup?: unknown
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   let webhookStage = "request_parse";
+  let failureReplyEnv: Env | null = null;
+  let failureReplyChatId: string | number | null = null;
   try {
   const secret = String(env.MASE_STREAM_BOT_WEBHOOK_SECRET || "").trim();
   if (!secret) return json({ ok: false, error: "Media Vault encryption is not configured." }, 503);
@@ -79,6 +81,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   });
   const runtimeToken = String(config?.token || env.MASE_STREAM_BOT_TOKEN || "").trim();
   const runtimeEnv: Env = { ...env, MASE_STREAM_BOT_TOKEN: runtimeToken };
+  failureReplyEnv = runtimeEnv;
   const directStart = incomingText.match(/^\/start(?:@\w+)?\s+media_([a-f0-9-]{36})$/i);
   if (msg?.chat?.type === "private" && msg.chat?.id && directStart) {
     webhookStage = "direct_vault_delivery";
@@ -148,6 +151,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       String(msg.from?.id || "") !== adminId || String(msg.chat?.id || "") !== adminId) {
     return json({ ok: true, ignored: true });
   }
+  failureReplyChatId = adminId;
   webhookStage = "ensure_media_tables";
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_assets (
     id TEXT PRIMARY KEY, title_id TEXT, media_kind TEXT NOT NULL, title TEXT NOT NULL,
@@ -279,6 +283,22 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     } catch (diagnosticError) {
       console.error("MaseNet Media Vault webhook diagnostic write failed:", diagnosticError instanceof Error ? diagnosticError.message : "unknown error");
     }
-    return json({ ok: false, error: "Media Vault webhook handler failed.", stage: webhookStage }, 500);
+    let acknowledged = false;
+    if (failureReplyEnv && failureReplyChatId !== null) {
+      try {
+        const quotaBlocked = /D1.*(daily row write limit|free tier)/i.test(raw);
+        await reply(
+          failureReplyEnv,
+          failureReplyChatId,
+          quotaBlocked
+            ? "⚠️ MaseNet received your upload message, but Cloudflare's free database write limit has been reached today. The file may not be registered in Media Vault yet. Please pause further uploads for now. The limit resets at 01:00 Nigeria time; after that, check Media Vault before resending anything so we avoid duplicates."
+            : "⚠️ MaseNet received your upload, but couldn't finish registering it. Please don't resend the whole batch yet. Check Media Vault or contact support with this message so we can avoid duplicate files."
+        );
+        acknowledged = true;
+      } catch (replyError) {
+        console.error("MaseNet upload failure reply failed:", replyError instanceof Error ? replyError.message.slice(0, 160) : "unknown error");
+      }
+    }
+    return json({ ok: acknowledged, error: "Media Vault webhook handler failed.", stage: webhookStage, acknowledged }, acknowledged ? 200 : 500);
   }
 };
