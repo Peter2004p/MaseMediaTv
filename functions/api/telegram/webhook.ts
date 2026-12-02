@@ -19,7 +19,9 @@ interface Env {
   AI?: { run(model:string,input:{messages:Array<{role:"system"|"user"|"assistant";content:string}>;max_tokens?:number;chat_template_kwargs?:{enable_thinking?:boolean}}):Promise<unknown> };
 }
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
-const telegramBotToken = (env: Env) => String(env.TELEGRAM_BOT_TOKEN || env.MASE_STREAM_BOT_TOKEN || "").trim();
+// This webhook serves the public @MaseTv_Bot only. The separate Media Vault
+// webhook owns MASE_STREAM_BOT_TOKEN and must never be used for user delivery.
+const telegramBotToken = (env: Env) => String(env.TELEGRAM_BOT_TOKEN || "").trim();
 const telegramWebhookSecret = (env: Env) => String(env.TELEGRAM_WEBHOOK_SECRET || env.MASE_STREAM_BOT_WEBHOOK_SECRET || "").trim();
 function isEndedMetadata(metadata: Record<string, unknown>): boolean {
   const status = String(metadata.status || metadata.releaseStatus || metadata.availabilityStatus || "").trim().toLowerCase();
@@ -56,8 +58,12 @@ async function telegramCall(env: Env, method: string, payload: unknown) {
   const response = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
   });
-  const data = await response.json().catch(() => ({})) as { ok?: boolean; description?: string };
-  if (!response.ok || !data.ok) throw new Error(data.description || `Telegram ${method} failed`);
+  const data = await response.json().catch(() => ({})) as { ok?: boolean; description?: string; error_code?: number };
+  if (!response.ok || !data.ok) {
+    const code = data.error_code || response.status;
+    const description = data.description || "No error description returned";
+    throw new Error(`Telegram ${method} failed (${code}): ${description}`);
+  }
   return data;
 }
 async function sendMessage(env: Env, chatId: string | number, text: string, replyMarkup?: unknown, parseMode?: "HTML") {
@@ -238,6 +244,13 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
     const caption = [fileName, episodeLine, qualityLine ? `(${qualityLine} ⚙)` : "", "By: @MaseMediaTv 🚀"]
       .filter(Boolean).join("\n\n").slice(0, 1024);
     try {
+      // Verify the configured public token really belongs to @MaseTv_Bot before
+      // attempting to copy a file out of the private Media Vault.
+      const identity = await telegramCall(env, "getMe", {}) as { result?: { username?: string } };
+      const actualUsername = String(identity.result?.username || "").replace(/^@/, "").toLowerCase();
+      if (actualUsername !== "masetv_bot") {
+        throw new Error(`Configured TELEGRAM_BOT_TOKEN belongs to @${identity.result?.username || "unknown"}; expected @MaseTv_Bot.`);
+      }
       await telegramCall(env, "copyMessage", {
         chat_id: chatId,
         from_chat_id: asset.vault_chat_id,
@@ -247,7 +260,7 @@ async function deliverVaultDownload(env: Env, chatId: string, rawToken: string):
     } catch (error) {
       await releaseClaim();
       console.error("MaseNet vault delivery failed", error instanceof Error ? error.message : "unknown error");
-      await recordTelegramDeliveryFailure(env,"telegram_copy_message",claim.media_asset_id,error);
+      await recordTelegramDeliveryFailure(env,"telegram_identity_or_copy",claim.media_asset_id,error);
       return "failed";
     }
     // Telegram has accepted the copy. Consume the token before writing optional analytics,
