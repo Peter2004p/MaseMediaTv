@@ -7,8 +7,10 @@ async function recordDownloadFailure(env: Env, stage: string, assetId: string, e
     .replace(/bot\d+:[A-Za-z0-9_-]+/g, "[redacted]")
     .replace(/https?:\/\/\S+/g, "[link omitted]")
     .slice(0, 240);
+  let diagnosticId: number | null = null;
+  let alreadyAlerted = false;
   try {
-    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
+    await env.DB.prepare(\`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       stage TEXT NOT NULL,
       error_message TEXT NOT NULL,
@@ -16,17 +18,22 @@ async function recordDownloadFailure(env: Env, stage: string, assetId: string, e
       media_asset_id TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       notified_at TEXT
-    )`).run();
+    )\`).run();
     const row = await env.DB.prepare(
       "INSERT INTO telegram_media_delivery_diagnostics(stage,error_message,media_asset_id) VALUES(?,?,?) RETURNING id"
     ).bind(stage.slice(0,60), detail || "Unknown failure", assetId).first<{id:number}>();
-    const owner = String(env.ADMIN_TELEGRAM_CHAT_ID || "").trim();
-    const token = String(env.TELEGRAM_BOT_TOKEN || "").trim();
-    if (!owner || !token || !row?.id) return;
+    diagnosticId = Number(row?.id) || null;
     const recent = await env.DB.prepare(
       "SELECT id FROM telegram_media_delivery_diagnostics WHERE stage=? AND media_asset_id=? AND notified_at IS NOT NULL AND created_at >= datetime('now','-15 minutes') LIMIT 1"
     ).bind(stage.slice(0,60),assetId).first<{id:number}>();
-    if (recent) return;
+    alreadyAlerted = Boolean(recent);
+  } catch (logError) {
+    console.error("MaseNet download failure diagnostic could not be saved:",logError instanceof Error?logError.message:"unknown error");
+  }
+  const owner = String(env.ADMIN_TELEGRAM_CHAT_ID || "").trim();
+  const token = String(env.TELEGRAM_BOT_TOKEN || "").trim();
+  if (!owner || !token || alreadyAlerted) return;
+  try {
     const response = await fetch("https://api.telegram.org/bot"+token+"/sendMessage", {
       method:"POST", headers:{"Content-Type":"application/json"},
       body:JSON.stringify({chat_id:owner,text:[
@@ -34,15 +41,15 @@ async function recordDownloadFailure(env: Env, stage: string, assetId: string, e
         "Stage: "+stage,
         "Media asset: "+assetId,
         "Reason: "+(detail || "Unknown failure"),
-        "Diagnostic: #"+row.id
+        diagnosticId ? "Diagnostic: #"+diagnosticId : "Diagnostic could not be saved to D1"
       ].join("\n"),disable_web_page_preview:true})
     });
     const result = await response.json().catch(()=>({})) as {ok?:boolean};
-    if (response.ok && result.ok) {
-      await env.DB.prepare("UPDATE telegram_media_delivery_diagnostics SET notified_at=datetime('now') WHERE id=?").bind(row.id).run();
+    if (response.ok && result.ok && diagnosticId) {
+      await env.DB.prepare("UPDATE telegram_media_delivery_diagnostics SET notified_at=datetime('now') WHERE id=?").bind(diagnosticId).run().catch(()=>undefined);
     }
-  } catch (logError) {
-    console.error("MaseNet download failure diagnostic could not be saved:",logError instanceof Error?logError.message:"unknown error");
+  } catch (alertError) {
+    console.error("MaseNet download owner alert failed:",alertError instanceof Error?alertError.message:"unknown error");
   }
 }
 const sha256 = async (value:string) => {
