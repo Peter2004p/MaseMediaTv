@@ -164,7 +164,7 @@ async function recordTelegramDeliveryFailure(env: Env, stage: string, assetId: s
       notified_at TEXT
     )`).run();
     await env.DB.prepare("INSERT INTO telegram_media_delivery_diagnostics(stage,error_message,media_asset_id) VALUES(?,?,?)")
-      .bind(stage.slice(0,60),detail || "Unknown failure",assetId).run();
+      .bind(stage.slice(0,60),detail || "Unknown failure",assetId || "").run();
   } catch (logError) {
     console.error("MaseNet Telegram delivery diagnostic could not be saved:",logError instanceof Error?logError.message:"unknown error");
   }
