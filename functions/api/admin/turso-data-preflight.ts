@@ -53,16 +53,34 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: Pr
     }
 
     stage = "count-application-rows";
-    const rows = await mapLimit(d1Names, 3, async (table): Promise<CountRow> => {
-      const identifier = quoteIdentifier(table);
-      const [source, target] = await Promise.all([
-        env.DB.prepare(`SELECT COUNT(*) AS count FROM ${identifier}`).first<{ count: number }>(),
-        client.execute(`SELECT COUNT(*) AS count FROM ${identifier}`)
-      ]);
-      const d1Count = Number(source?.count ?? 0);
-      const tursoCount = Number(target.rows[0]?.count ?? 0);
-      if (!Number.isSafeInteger(d1Count) || !Number.isSafeInteger(tursoCount)) throw new Error("A table returned a count outside the safe integer range.");
-      return { table, d1: d1Count, turso: tursoCount, difference: d1Count - tursoCount };
+    // Build one bounded UNION ALL statement per database. This avoids 74
+    // separate D1/Turso requests, which exceed the Pages Worker subrequest cap.
+    const countSql = d1Names.map(table =>
+      `SELECT '${table.replace(/'/g, "''")}' AS table_name, COUNT(*) AS row_count FROM ${quoteIdentifier(table)}`
+    ).join(" UNION ALL ");
+    const [d1CountsResult, tursoCountsResult] = await Promise.all([
+      env.DB.prepare(countSql).all<{ table_name: string; row_count: number }>(),
+      client.execute(countSql)
+    ]);
+    const toCountMap = (items: Array<{ table_name: string; row_count: unknown }>) => {
+      const counts = new Map<string, number>();
+      for (const item of items) {
+        const count = Number(item.row_count ?? 0);
+        if (!Number.isSafeInteger(count) || count < 0) throw new Error("A table returned an invalid row count.");
+        counts.set(item.table_name, count);
+      }
+      return counts;
+    };
+    const d1Counts = toCountMap(d1CountsResult.results || []);
+    const tursoCounts = toCountMap(tursoCountsResult.rows.map(row => ({
+      table_name: String(row.table_name),
+      row_count: row.row_count
+    })));
+    const rows: CountRow[] = d1Names.map(table => {
+      if (!d1Counts.has(table) || !tursoCounts.has(table)) throw new Error(`A row count was missing for table ${table}.`);
+      const d1 = d1Counts.get(table)!;
+      const turso = tursoCounts.get(table)!;
+      return { table, d1, turso, difference: d1 - turso };
     });
     const d1Total = rows.reduce((sum, row) => sum + row.d1, 0);
     const tursoTotal = rows.reduce((sum, row) => sum + row.turso, 0);
