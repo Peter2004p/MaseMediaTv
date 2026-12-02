@@ -32,19 +32,24 @@ const clean = (s: string) => s.replace(/\.(mkv|mp4|m4v|webm|mov)$/i, "")
 const parseMetadata = (fileName: string, caption: string) => {
   const combined = (caption + "\n" + fileName).trim();
   const seasonEpisode = combined.match(/\bS(\d{1,2})\s*E(\d{1,3})\b/i);
+  const namedEpisode = combined.match(/\b(?:episode|ep)[\s._-]*0*(\d{1,3})\b/i);
   const explicitTitle = caption.match(/(?:^|\n)\s*(?:title|name)\s*:\s*(.+)/i)?.[1]?.trim();
   const rawName = explicitTitle || clean(fileName);
   const title = rawName
     .replace(/\bS\d{1,2}\s*E\d{1,3}\b/ig, " ")
+    .replace(/\b(?:episode|ep)[\s._-]*0*\d{1,3}\b/ig, " ")
     .replace(/\b(2160p|1440p|1080p|720p|576p|540p|480p|360p|x265|h265|hevc|x264|h264|av1|10bit|8bit)\b/ig, " ")
     .replace(/\b(19\d{2}|20\d{2})\b/g, " ")
+    .replace(/@MaseMediaTv/ig, " ")
+    .replace(/[()[\]{}]/g, " ")
+    .replace(/[🌙]/gu, " ")
     .replace(/\s+/g, " ").trim();
   const quality = combined.match(/\b(2160p|1440p|1080p|720p|576p|540p|480p|360p)\b/i)?.[1]?.toLowerCase() || "Unknown";
   const codec = combined.match(/\b(x265|h265|hevc|x264|h264|av1)\b/i)?.[1]?.toLowerCase() || "Unknown";
   const year = Number(combined.match(/\b(19\d{2}|20\d{2})\b/)?.[1] || 0) || null;
-  const season = seasonEpisode ? Number(seasonEpisode[1]) : 0;
-  const episode = seasonEpisode ? Number(seasonEpisode[2]) : 0;
-  const kind = seasonEpisode || /(?:^|\n)\s*type\s*:\s*drama/i.test(caption) ? "drama" : "movie";
+  const season = seasonEpisode ? Number(seasonEpisode[1]) : (namedEpisode ? 1 : 0);
+  const episode = seasonEpisode ? Number(seasonEpisode[2]) : (namedEpisode ? Number(namedEpisode[1]) : 0);
+  const kind = seasonEpisode || namedEpisode || /(?:^|\n)\s*type\s*:\s*drama/i.test(caption) ? "drama" : "movie";
   const language = caption.match(/(?:^|\n)\s*language\s*:\s*(.+)/i)?.[1]?.trim() || "Unknown";
   return { title: title || "Untitled upload", year, season, episode, kind, quality, codec, language };
 };
