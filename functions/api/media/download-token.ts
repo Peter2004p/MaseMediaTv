@@ -89,7 +89,8 @@ export const onRequestPost: PagesFunction<Env> = async ({request,env}) => {
       .catch((cleanupError) => console.warn("MaseNet download token cleanup deferred:", cleanupError instanceof Error ? cleanupError.message : "unknown error"));
     return json({ok:true,telegramUrl:"https://t.me/MaseTv_Bot?start=dl_"+token,expiresInSeconds:600});
   } catch (error) {
-    console.error("MaseNet download token creation failed at",stage,":",error instanceof Error?error.message:"unknown error");\n    await recordDownloadFailure(env,stage,assetId,error);
+    console.error("MaseNet download token creation failed at",stage,":",error instanceof Error?error.message:"unknown error");
+    await recordDownloadFailure(env,stage,assetId,error);
     return json({ok:false,error:"MaseNet could not prepare this download. Please try again shortly.",code:"DOWNLOAD_PREPARE_FAILED"},503);
   }
 };
