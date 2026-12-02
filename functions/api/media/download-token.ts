@@ -10,7 +10,7 @@ async function recordDownloadFailure(env: Env, stage: string, assetId: string, e
   let diagnosticId: number | null = null;
   let alreadyAlerted = false;
   try {
-    await env.DB.prepare(\`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       stage TEXT NOT NULL,
       error_message TEXT NOT NULL,
@@ -18,7 +18,7 @@ async function recordDownloadFailure(env: Env, stage: string, assetId: string, e
       media_asset_id TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       notified_at TEXT
-    )\`).run();
+    )`).run();
     const row = await env.DB.prepare(
       "INSERT INTO telegram_media_delivery_diagnostics(stage,error_message,media_asset_id) VALUES(?,?,?) RETURNING id"
     ).bind(stage.slice(0,60), detail || "Unknown failure", assetId).first<{id:number}>();
