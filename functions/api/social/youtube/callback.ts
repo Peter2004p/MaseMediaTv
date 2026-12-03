@@ -5,7 +5,7 @@ type SocialEnv = Env & { YOUTUBE_CLIENT_ID?: string; YOUTUBE_CLIENT_SECRET?: str
 const hash = async (value: string) => {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return [...new Uint8Array(bytes)].map(x => x.toString(16).padStart(2,"0")).join("");
-});
+};
 export const onRequestGet: PagesFunction<SocialEnv> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
   const request = context.request;
   const env = { ...context.env, DB: db };
