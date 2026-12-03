@@ -6,6 +6,9 @@ export type TursoRuntimeEnv = {
   TURSO_URL?: string;
   TURSO_AUTH_TOKEN?: string;
   TURSO_RUNTIME_ENABLED?: string;
+  MASENET_TEST_TURSO_URL?: string;
+  MASENET_TEST_TURSO_AUTH_TOKEN?: string;
+  MASENET_TEST_TURSO_RUNTIME_ENABLED?: string;
 };
 
 export type RouteDatabase = {
@@ -23,12 +26,14 @@ export function createRouteDatabase(
   env: TursoRuntimeEnv,
   clientFactory: typeof createClient = createClient
 ): RouteDatabase {
-  if (env.TURSO_RUNTIME_ENABLED !== "true") {
+  const useTestTurso = env.MASENET_TEST_TURSO_RUNTIME_ENABLED === "true";
+  const useTurso = useTestTurso || env.TURSO_RUNTIME_ENABLED === "true";
+  if (!useTurso) {
     return { db: env.DB, source: "d1", close: () => undefined };
   }
   const adapter = TursoD1Adapter.connect({
-    url: env.TURSO_URL || "",
-    authToken: env.TURSO_AUTH_TOKEN || ""
+    url: (useTestTurso ? env.MASENET_TEST_TURSO_URL : env.TURSO_URL) || "",
+    authToken: (useTestTurso ? env.MASENET_TEST_TURSO_AUTH_TOKEN : env.TURSO_AUTH_TOKEN) || ""
   }, clientFactory);
   return {
     db: adapter as unknown as D1Database,
