@@ -2,7 +2,7 @@ import { withRouteDatabase } from "../_shared/turso-runtime.ts";
 import {Env,json,cookie,sha256,currentAdmin} from "./auth/_shared";
 const allowed=["off","auto","en","zh","ko","ja","es","fr","ar","hi","pt"];
 async function resolveUser(request:Request,env:Env,db:D1Database):Promise<string|null>{
- const admin=await currentAdmin(request,env);if(admin)return "admin:"+admin.id;
+ const admin=await currentAdmin(request,env,db);if(admin)return "admin:"+admin.id;
  const token=cookie(request,"masetv_user_session");if(!token)return null;
  const row=await db.prepare("SELECT u.id FROM site_user_sessions s JOIN site_users u ON u.id=s.user_id WHERE s.id_hash=? AND s.expires_at>datetime('now')").bind(await sha256(token)).first<{id:string}>();
  return row?.id||null;
