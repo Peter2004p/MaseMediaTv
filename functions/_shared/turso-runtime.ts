@@ -6,9 +6,6 @@ export type TursoRuntimeEnv = {
   TURSO_URL?: string;
   TURSO_AUTH_TOKEN?: string;
   TURSO_RUNTIME_ENABLED?: string;
-  MASENET_TEST_TURSO_URL?: string;
-  MASENET_TEST_TURSO_AUTH_TOKEN?: string;
-  MASENET_TEST_TURSO_RUNTIME_ENABLED?: string;
 };
 
 export type RouteDatabase = {
@@ -18,22 +15,22 @@ export type RouteDatabase = {
 };
 
 /**
- * Selects a database for one request. D1 remains the default; Turso is used
- * only when the route's explicit opt-in flag is exactly "true".
+ * Selects a database for one request. D1 remains the default; the populated
+ * production Turso database is used only when its dedicated application
+ * runtime flag is exactly "true". Test-schema credentials and schema-only
+ * switches are intentionally not part of this runtime selector.
  * The caller must invoke close() in finally, or use withRouteDatabase().
  */
 export function createRouteDatabase(
   env: TursoRuntimeEnv,
   clientFactory: typeof createClient = createClient
 ): RouteDatabase {
-  const useTestTurso = env.MASENET_TEST_TURSO_RUNTIME_ENABLED === "true";
-  const useTurso = useTestTurso || env.TURSO_RUNTIME_ENABLED === "true";
-  if (!useTurso) {
+  if (env.TURSO_RUNTIME_ENABLED !== "true") {
     return { db: env.DB, source: "d1", close: () => undefined };
   }
   const adapter = TursoD1Adapter.connect({
-    url: (useTestTurso ? env.MASENET_TEST_TURSO_URL : env.TURSO_URL) || "",
-    authToken: (useTestTurso ? env.MASENET_TEST_TURSO_AUTH_TOKEN : env.TURSO_AUTH_TOKEN) || ""
+    url: env.TURSO_URL || "",
+    authToken: env.TURSO_AUTH_TOKEN || ""
   }, clientFactory);
   return {
     db: adapter as unknown as D1Database,
