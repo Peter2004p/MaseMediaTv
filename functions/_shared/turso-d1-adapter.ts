@@ -40,11 +40,13 @@ export type TursoDatabaseConfig = {
 
 export class TursoPreparedStatement {
   private values: SqlValue[] = [];
+  private readonly client: ReturnType<typeof createClient>;
+  readonly sql: string;
 
-  constructor(
-    private readonly client: ReturnType<typeof createClient>,
-    readonly sql: string
-  ) {}
+  constructor(client: ReturnType<typeof createClient>, sql: string) {
+    this.client = client;
+    this.sql = sql;
+  }
 
   bind(...values: unknown[]): TursoPreparedStatement {
     this.values = values as SqlValue[];
@@ -94,7 +96,11 @@ export class TursoPreparedStatement {
 }
 
 export class TursoD1Adapter {
-  private constructor(private readonly client: ReturnType<typeof createClient>) {}
+  private readonly client: ReturnType<typeof createClient>;
+
+  private constructor(client: ReturnType<typeof createClient>) {
+    this.client = client;
+  }
 
   static connect(config: TursoDatabaseConfig, clientFactory: typeof createClient = createClient): TursoD1Adapter {
     if (!config.url.trim() || !config.authToken.trim()) {
