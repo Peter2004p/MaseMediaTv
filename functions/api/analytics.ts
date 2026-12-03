@@ -77,7 +77,7 @@ export const onRequestPost = async (context: { request: Request; env: AnalyticsE
     console.error("Analytics event could not be recorded", error instanceof Error ? error.message : "unknown error");
     return json({ error: "Analytics temporarily unavailable" }, 503);
   }
-};
+});
 
 export const onRequestGet = async (context: { request: Request; env: AnalyticsEnv }) => withRouteDatabase(context.env, async ({ db }) => {
   const request = context.request;
