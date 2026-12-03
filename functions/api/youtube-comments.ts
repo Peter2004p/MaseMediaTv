@@ -79,7 +79,7 @@ export const onRequestGet: PagesFunction<CommentsEnv> = async (context) => withR
   } catch {
     return json({error:"Comments are temporarily unavailable."},503);
   }
-};
+});
 
 export const onRequestPost: PagesFunction<CommentsEnv> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
   const request = context.request;
