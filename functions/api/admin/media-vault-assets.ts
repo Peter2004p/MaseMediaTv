@@ -11,7 +11,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => withRouteData
     "SELECT id,title_id,title,media_kind,release_year,season,episode,episode_title,quality,codec,language,file_name,file_size,status,rights_confirmed,created_at FROM telegram_media_assets ORDER BY created_at DESC"
   ).all();
   return json({ok:true,assets:rows.results||[]});
-};
+});
 
 export const onRequestPost: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
   const request = context.request;
