@@ -58,7 +58,7 @@ export const onRequestPost = async ({
   env: SchemaEnv;
 }) => {
   const gate = await guardedOwnerGate(request, env);
-  if (gate.response) return gate;
+  if (gate.response) return gate.response;
 
   const origin = request.headers.get("Origin");
   if (origin && origin !== new URL(request.url).origin) {
@@ -206,7 +206,7 @@ export const onRequestGet = async ({
   env: SchemaEnv;
 }) => {
   const gate = await guardedOwnerGate(request, env);
-  if (gate.response) return gate;
+  if (gate.response) return gate.response;
   const html = `<!doctype html>
 <html lang="en">
 <head>
