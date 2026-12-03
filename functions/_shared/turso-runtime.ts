@@ -1,0 +1,38 @@
+import { createClient } from "@libsql/client/web";
+import { TursoD1Adapter } from "./turso-d1-adapter";
+
+export type TursoRuntimeEnv = {
+  DB: D1Database;
+  TURSO_URL?: string;
+  TURSO_AUTH_TOKEN?: string;
+  TURSO_RUNTIME_ENABLED?: string;
+};
+
+export type RouteDatabase = {
+  db: D1Database;
+  source: "d1" | "turso";
+  close: () => void;
+};
+
+/**
+ * Selects a database for one request. D1 remains the default; Turso is used
+ * only when the route's explicit opt-in flag is exactly "true".
+ * The caller must invoke close() in finally.
+ */
+export function createRouteDatabase(
+  env: TursoRuntimeEnv,
+  clientFactory: typeof createClient = createClient
+): RouteDatabase {
+  if (env.TURSO_RUNTIME_ENABLED !== "true") {
+    return { db: env.DB, source: "d1", close: () => undefined };
+  }
+  const adapter = TursoD1Adapter.connect({
+    url: env.TURSO_URL || "",
+    authToken: env.TURSO_AUTH_TOKEN || ""
+  }, clientFactory);
+  return {
+    db: adapter as unknown as D1Database,
+    source: "turso",
+    close: () => adapter.close()
+  };
+}
