@@ -36,12 +36,12 @@ export const onRequestGet:PagesFunction<PremiereEnv>=async({request,env})=>withR
   return json({premieres:(rows.results||[]).map((row:any)=>({...row,showOnHero:!!row.showOnHero,shadowEnabled:!!row.shadowEnabled})),reminders,serverNow:Date.now()});
  }catch{return json({error:"Premiere schedule is temporarily unavailable."},503)}
 });
-export const onRequestPost:PagesFunction<PremiereEnv>=async({request,env})=>{
+export const onRequestPost:PagesFunction<PremiereEnv>=async({request,env})=>withRouteDatabase(env,async({db})=>{
  try{
   await ensure(db);const raw=await request.text();if(raw.length>5000)return json({error:"Request too large."},413);
   let body:Record<string,unknown>;try{body=JSON.parse(raw)}catch{return json({error:"Invalid JSON."},400)}
   if(body.action==="remind"){
-   const uid=await userId(request,env);if(!uid)return json({error:"Sign in to receive premiere reminders."},401);
+   const uid=await userId(request,env,db);if(!uid)return json({error:"Sign in to receive premiere reminders."},401);
    if(!validId(body.premiereId))return json({error:"Invalid premiere."},400);
    const p=await db.prepare("SELECT id FROM title_premieres WHERE id=? AND status='scheduled'").bind(body.premiereId).first();
    if(!p)return json({error:"Premiere not found."},404);
