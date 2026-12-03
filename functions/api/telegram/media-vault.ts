@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { json } from "../auth/_shared";
 import { loadMediaVaultConfig } from "../admin/_media-vault-config";
 import { deliverVaultAssetDirect, deliverVaultDownload } from "./stream-manager";
@@ -51,7 +52,9 @@ const parseMetadata = (fileName: string, caption: string) => {
 const reply = (env: Env, chatId: string | number, text: string, markup?: unknown) =>
   telegram(env, "sendMessage", { chat_id: chatId, text, ...(markup ? { reply_markup: markup } : {}) });
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
   let webhookStage = "request_parse";
   try {
   const secret = String(env.MASE_STREAM_BOT_WEBHOOK_SECRET || "").trim();
@@ -281,4 +284,4 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
     return json({ ok: false, error: "Media Vault webhook handler failed.", stage: webhookStage }, 500);
   }
-};
+});
