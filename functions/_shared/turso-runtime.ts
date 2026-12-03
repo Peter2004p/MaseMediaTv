@@ -1,5 +1,5 @@
 import { createClient } from "@libsql/client/web";
-import { TursoD1Adapter } from "./turso-d1-adapter";
+import { TursoD1Adapter } from "./turso-d1-adapter.ts";
 
 export type TursoRuntimeEnv = {
   DB: D1Database;
