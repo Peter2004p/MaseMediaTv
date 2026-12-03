@@ -194,6 +194,64 @@ async function copyNextBatch(env: MigrationEnv, client: ReturnType<typeof create
   }
 }
 
+
+async function verifyMigration(env: MigrationEnv, client: ReturnType<typeof createClient>) {
+  const state = await getState(client);
+  if (!state.length || state.some((row) => row.completed !== 1)) {
+    return json({ ok: false, status: "copy-not-complete", completedTables: state.filter((row) => row.completed === 1).length, totalTables: state.length, note: "Verification is read-only and requires every table copy to be complete." }, 409);
+  }
+  const sourceTables = await listTables(env);
+  const targetResult = await client.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '_cf_KV' ORDER BY name");
+  const targetTables = targetResult.rows.map((row) => String(row.name)).filter((name) => name !== STATE_TABLE).sort();
+  if (JSON.stringify(sourceTables) !== JSON.stringify(targetTables)) {
+    return json({ ok: false, status: "verification-schema-mismatch", sourceTables: sourceTables.length, targetTables: targetTables.length, note: "No records were changed." }, 409);
+  }
+  const sourceCounts: { table: string; sourceRows: number }[] = [];
+  for (let offset = 0; offset < sourceTables.length; offset += 3) {
+    const batch = sourceTables.slice(offset, offset + 3);
+    const sql = batch.map((table) => `SELECT '${table.replace(/'/g, "''")}' AS table_name, COUNT(*) AS row_count FROM ${quote(table)}`).join(" UNION ALL ");
+    const result = await env.DB.prepare(sql).all<{ table_name: string; row_count: number }>();
+    for (const row of result.results || []) sourceCounts.push({ table: String(row.table_name), sourceRows: Number(row.row_count) });
+  }
+  const targetCounts: { table: string; targetRows: number }[] = [];
+  for (let offset = 0; offset < targetTables.length; offset += 3) {
+    const batch = targetTables.slice(offset, offset + 3);
+    const sql = batch.map((table) => `SELECT '${table.replace(/'/g, "''")}' AS table_name, COUNT(*) AS row_count FROM ${quote(table)}`).join(" UNION ALL ");
+    const result = await client.execute(sql);
+    for (const row of result.rows) targetCounts.push({ table: String(row.table_name), targetRows: Number(row.row_count) });
+  }
+  const targetByTable = new Map(targetCounts.map((row) => [row.table, row.targetRows]));
+  const mismatches = sourceCounts.flatMap((row) => {
+    const targetRows = targetByTable.get(row.table);
+    return targetRows === row.sourceRows ? [] : [{ table: row.table, sourceRows: row.sourceRows, targetRows: targetRows ?? null }];
+  });
+  const fkResult = await client.execute("PRAGMA foreign_key_check");
+  const foreignKeyViolations = fkResult.rows.slice(0, 50).map((row) => ({
+    table: String(row.table ?? ""),
+    rowid: row.rowid === null ? null : String(row.rowid),
+    parent: String(row.parent ?? ""),
+    foreignKeyIndex: Number(row.fkid ?? 0)
+  }));
+  const sourceTotal = sourceCounts.reduce((sum, row) => sum + row.sourceRows, 0);
+  const targetTotal = targetCounts.reduce((sum, row) => sum + row.targetRows, 0);
+  const passed = mismatches.length === 0 && fkResult.rows.length === 0 && sourceTotal === targetTotal;
+  return json({
+    ok: passed,
+    status: passed ? "row-count-and-foreign-key-verified" : "verification-mismatch",
+    readOnly: true,
+    tablesChecked: sourceTables.length,
+    sourceRows: sourceTotal,
+    targetRows: targetTotal,
+    mismatchedTables: mismatches,
+    foreignKeyViolationCount: fkResult.rows.length,
+    foreignKeyViolations,
+    contentChecksumsVerified: false,
+    note: passed
+      ? "All table row counts match and Turso reports no foreign-key violations. This is not a byte-for-byte content checksum; keep maintenance enabled and do not cut over until content-level verification is completed."
+      : "Read-only verification found differences. Do not cut over. No application records or migration progress were changed."
+  });
+}
+
 export const onRequestGet = async ({ request, env }: { request: Request; env: MigrationEnv }) => {
   const denied = await ownerGate(request, env);
   if (denied) return denied;
@@ -201,13 +259,13 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: Mi
 <style>:root{color-scheme:dark;background:#080a09;color:#f4f0e8;font-family:Inter,system-ui,sans-serif}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;box-sizing:border-box}main{width:min(100%,560px);padding:28px;border:1px solid #ffffff24;border-radius:22px;background:#111512}h1{font-size:23px}p{color:#c0c2bb;line-height:1.6}.warning{color:#e6c98e}button{width:100%;padding:14px;border:0;border-radius:12px;margin-top:10px;font-size:15px;font-weight:700;background:#d8c18a;color:#17140e}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#d8c18a}</style></head>
 <body><main><h1>MaseNet · D1 → Turso data transfer</h1><p class="warning">This tool must only be used during the approved maintenance window. All normal site traffic is blocked while maintenance is ON.</p>
 <p>It copies records in resumable batches of 200, preserves source primary keys and binary values, and stores progress separately from application tables. It never deletes or modifies D1 records.</p>
-<p id="mode">Checking migration safeguards…</p><button id="start">Initialize empty Turso target</button><button id="diagnose">Diagnose foreign keys (read-only)</button><button id="copy" disabled>Copy next batch</button><pre id="result" aria-live="polite"></pre></main>
+<p id="mode">Checking migration safeguards…</p><button id="start">Initialize empty Turso target</button><button id="diagnose">Diagnose foreign keys (read-only)</button><button id="copy" disabled>Copy next batch</button><button id="verify" disabled>Verify row counts & foreign keys (read-only)</button><pre id="result" aria-live="polite"></pre></main>
 <script>
-const mode=document.getElementById("mode"),start=document.getElementById("start"),diagnose=document.getElementById("diagnose"),copy=document.getElementById("copy"),result=document.getElementById("result");
+const mode=document.getElementById("mode"),start=document.getElementById("start"),diagnose=document.getElementById("diagnose"),copy=document.getElementById("copy"),verify=document.getElementById("verify"),result=document.getElementById("result");
 async function call(action){const r=await fetch(location.pathname,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,confirm:"MASENET_COPY_D1_TO_TURSO"})});const data=await r.json();result.textContent=JSON.stringify(data,null,2);if(!r.ok||!data.ok)throw new Error(data.status||"Request failed");return data}
-async function runDiagnosis(){diagnose.disabled=true;try{const d=await call("diagnose");mode.textContent="Read-only foreign-key diagnostic complete. Review the result before resuming.";copy.disabled=!(d.tables>0&&(d.eligibleNextTable!==null||d.pendingTables===0));return d;}catch(e){mode.textContent="Diagnostic failed: "+String(e);copy.disabled=true;return null;}finally{diagnose.disabled=false}}diagnose.addEventListener("click",runDiagnosis);
+async function runDiagnosis(){diagnose.disabled=true;try{const d=await call("diagnose");mode.textContent="Read-only foreign-key diagnostic complete. Review the result before resuming.";copy.disabled=!(d.tables>0&&d.pendingTables>0&&d.eligibleNextTable!==null);verify.disabled=!(d.tables>0&&d.pendingTables===0);return d;}catch(e){mode.textContent="Diagnostic failed: "+String(e);copy.disabled=true;return null;}finally{diagnose.disabled=false}}diagnose.addEventListener("click",runDiagnosis);verify.addEventListener("click",async()=>{verify.disabled=true;try{const d=await call("verify");mode.textContent=d.status==="row-count-and-foreign-key-verified"?"Row counts and foreign keys verified. Content-level checksums are still required before cutover.":"Verification found differences. Do not cut over."; }catch(e){mode.textContent="Verification failed: "+String(e);}finally{verify.disabled=false}});
 start.addEventListener("click",async()=>{if(!confirm("Initialize the empty Turso target for migration? This does not copy or delete application records."))return;start.disabled=true;try{const d=await call("start");copy.disabled=false;mode.textContent=d.status==="initialized"?"Ready. Maintenance must remain ON.":"Review the result."; }catch(e){mode.textContent=String(e);start.disabled=false}});
-copy.addEventListener("click",async()=>{copy.disabled=true;start.disabled=true;try{let d=await call("copy");while(d.status==="batch-copied"){mode.textContent="Copying "+d.table+" · "+d.copiedRows+" rows · "+d.completedTables+"/"+d.totalTables+" tables";await new Promise(resolve=>setTimeout(resolve,120));d=await call("copy")}mode.textContent=d.status==="copy-complete"?"All table batches copied. Run the read-only row-count preflight next.":"Migration stopped: "+d.status;copy.disabled=d.status!=="copy-complete";}catch(e){mode.textContent="Paused safely: "+String(e)+". Use Copy next batch to resume after reviewing the error.";copy.disabled=false}});
+copy.addEventListener("click",async()=>{copy.disabled=true;start.disabled=true;try{let d=await call("copy");while(d.status==="batch-copied"){mode.textContent="Copying "+d.table+" · "+d.copiedRows+" rows · "+d.completedTables+"/"+d.totalTables+" tables";await new Promise(resolve=>setTimeout(resolve,120));d=await call("copy")}mode.textContent=d.status==="copy-complete"?"All table batches copied. Run the read-only verification now.":"Migration stopped: "+d.status;copy.disabled=d.status==="copy-complete";verify.disabled=d.status!=="copy-complete";}catch(e){mode.textContent="Paused safely: "+String(e)+". Use Copy next batch to resume after reviewing the error.";copy.disabled=false}});
 mode.textContent="Owner authentication passed. Checking saved migration progress…";runDiagnosis();
 </script></body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
@@ -223,13 +281,14 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: M
   try { body = await request.json() as { action?: string; confirm?: string }; }
   catch { return json({ ok: false, status: "invalid-json" }, 400); }
   if (body.confirm !== "MASENET_COPY_D1_TO_TURSO") return json({ ok: false, status: "confirmation-required" }, 400);
-  if (!["start", "copy", "diagnose"].includes(body.action || "")) return json({ ok: false, status: "invalid-action" }, 400);
+  if (!["start", "copy", "diagnose", "verify"].includes(body.action || "")) return json({ ok: false, status: "invalid-action" }, 400);
   const url = env.TURSO_URL?.trim();
   const authToken = env.TURSO_AUTH_TOKEN?.trim();
   if (!url || !authToken) return json({ ok: false, status: "not-configured" }, 503);
   const client = createClient({ url, authToken });
   try {
     if (body.action === "start") return await startMigration(env, client);
+    if (body.action === "verify") return await verifyMigration(env, client);
     if (body.action === "diagnose") {
       const state = await getState(client);
       const dependencies = await getForeignKeyDependencies(env, state.map((row) => row.table_name));
