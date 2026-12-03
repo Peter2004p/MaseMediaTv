@@ -1,4 +1,3 @@
-import { createClient } from "@libsql/client/web";
 import { json, requireOwner, type Env } from "../auth/_shared";
 
 type SchemaEnv = Env & {
@@ -22,7 +21,7 @@ const schemaSql = `
   ORDER BY type, name
 `;
 
-const listSchema = async (client: ReturnType<typeof createClient>) => {
+const listSchema = async (client: any) => {
   const result = await client.execute(schemaSql);
   return result.rows.map((row) => ({
     type: String(row.type),
@@ -89,8 +88,12 @@ export const onRequestPost = async ({
     return json({ ok: false, status: "not-configured" }, 503);
   }
 
-  const client = createClient({ url, authToken });
+  let client: any = null;
   try {
+    // Load the Turso client only for the POST action. The GET diagnostic must not
+    // evaluate the libSQL runtime module, which can fail before a handler can catch it.
+    const { createClient } = await import("@libsql/client/web");
+    client = createClient({ url, authToken });
     const source = await env.DB.prepare(schemaSql).all<SchemaRow>();
     const sourceRows = (source.results || []) as SchemaRow[];
     const tables = sourceRows.filter((row) => row.type === "table" && row.sql);
@@ -190,7 +193,7 @@ export const onRequestPost = async ({
       note: "The operation may have stopped before completion. Do not retry until the target schema is checked."
     }, 503);
   } finally {
-    client.close();
+    client?.close();
   }
 };
 
