@@ -87,6 +87,13 @@ async function hasActiveAdminSession(request: Request, env: Env): Promise<boolea
 // These endpoints remain reachable during maintenance because each handler
 // independently enforces owner/admin authentication. All other API and page
 // requests receive the maintenance response.
+const MAINTENANCE_AUTH_GET_PATHS = new Set([
+  // OAuth start and callback validate state, Google identity, and admin role
+  // inside their handlers before creating an admin session.
+  "/api/auth/google",
+  "/api/auth/google/callback",
+]);
+
 const MAINTENANCE_API_EXEMPT_PATHS = new Set([
   "/api/admin/turso-schema-check",
   "/api/admin/turso-schema-create",
@@ -125,6 +132,12 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
     if (["GET", "HEAD"].includes(method) && await hasActiveAdminSession(request, env)) {
       // Authenticated admins may load any page or read endpoint, including the
       // actual dashboard route and its static assets. Writes remain blocked.
+      return next();
+    }
+    // Permit only the Google OAuth start/callback routes so admins can renew
+    // expired sessions. The handlers validate OAuth state and grant sessions
+    // only to configured owner/bulk accounts; other public APIs stay blocked.
+    if (["GET", "HEAD"].includes(method) && MAINTENANCE_AUTH_GET_PATHS.has(url.pathname)) {
       return next();
     }
     // Explicit migration diagnostics retain their own route-level authorization.
