@@ -31,6 +31,26 @@ const listSchema = async (client: ReturnType<typeof createClient>) => {
   })) as SchemaRow[];
 };
 
+const guardedOwnerGate = async (request: Request, env: SchemaEnv) => {
+  try {
+    return await requireOwner(request, env);
+  } catch (error) {
+    console.error(
+      "MaseNet Turso schema owner authorization failed:",
+      error instanceof Error ? error.message : String(error)
+    );
+    return {
+      admin: null,
+      response: json({
+        ok: false,
+        service: "turso-schema-create",
+        status: "owner-auth-check-failed",
+        note: "Owner authorization could not be completed. No schema or application data was changed."
+      }, 503)
+    };
+  }
+};
+
 export const onRequestPost = async ({
   request,
   env
@@ -38,7 +58,7 @@ export const onRequestPost = async ({
   request: Request;
   env: SchemaEnv;
 }) => {
-  const gate = await requireOwner(request, env);
+  const gate = await guardedOwnerGate(request, env);
   if (gate.response) return gate;
 
   const origin = request.headers.get("Origin");
@@ -182,7 +202,7 @@ export const onRequestGet = async ({
   request: Request;
   env: SchemaEnv;
 }) => {
-  const gate = await requireOwner(request, env);
+  const gate = await guardedOwnerGate(request, env);
   if (gate.response) return gate;
   const html = `<!doctype html>
 <html lang="en">
