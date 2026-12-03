@@ -6,6 +6,7 @@ type SchemaEnv = Env & {
   MASENET_TEST_TURSO_URL?: string;
   MASENET_TEST_TURSO_AUTH_TOKEN?: string;
   MASENET_TEST_TURSO_RUNTIME_ENABLED?: string;
+  MASENET_TEST_SCHEMA_TARGET_ENABLED?: string;
 };
 
 type SchemaRow = { type: string; name: string; sql: string | null };
@@ -94,7 +95,9 @@ export const onRequestPost = async ({
     }, 400);
   }
 
-  const testMode = env.MASENET_TEST_TURSO_RUNTIME_ENABLED === "true";
+  // Schema setup may target the isolated test DB without enabling Turso for
+  // ordinary application requests. Never reuse the route-runtime switch here.
+  const testMode = env.MASENET_TEST_SCHEMA_TARGET_ENABLED === "true";
   const url = (testMode ? env.MASENET_TEST_TURSO_URL : env.TURSO_URL)?.trim();
   const authToken = (testMode ? env.MASENET_TEST_TURSO_AUTH_TOKEN : env.TURSO_AUTH_TOKEN)?.trim();
   if (!url || !authToken) {
