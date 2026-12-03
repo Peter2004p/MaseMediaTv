@@ -1,0 +1,96 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { TursoD1Adapter } from "../functions/_shared/turso-d1-adapter.ts";
+
+function fakeClient({ executeResults = [], batchResults = [] } = {}) {
+  const calls = { execute: [], batch: [], closed: false };
+  return {
+    calls,
+    execute: async (statement) => {
+      calls.execute.push(statement);
+      if (!executeResults.length) throw new Error("Unexpected execute call");
+      const next = executeResults.shift();
+      if (next instanceof Error) throw next;
+      return next;
+    },
+    batch: async (statements, mode) => {
+      calls.batch.push({ statements, mode });
+      if (!batchResults.length) throw new Error("Unexpected batch call");
+      const next = batchResults.shift();
+      if (next instanceof Error) throw next;
+      return next;
+    },
+    close: () => { calls.closed = true; }
+  };
+}
+const result = (rows = [], rowsAffected = 0, lastInsertRowid = undefined) => ({
+  rows, rowsAffected, lastInsertRowid
+});
+
+test("connect rejects missing credentials before creating a client", () => {
+  let called = false;
+  assert.throws(() => TursoD1Adapter.connect({ url: " ", authToken: "x" }, () => {
+    called = true;
+    return {};
+  }), /required/);
+  assert.equal(called, false);
+});
+
+test("all returns rows and D1-shaped metadata", async () => {
+  const client = fakeClient({ executeResults: [result([{ id: "a" }], 0)] });
+  const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
+  const response = await db.prepare("SELECT id FROM titles WHERE id=?").bind("a").all();
+  assert.deepEqual(response.results, [{ id: "a" }]);
+  assert.equal(response.success, true);
+  assert.equal(response.meta.served_by, "turso");
+  assert.equal(response.meta.changes, 0);
+  assert.deepEqual(client.calls.execute[0].args, ["a"]);
+});
+
+test("first returns null for empty rows and supports a selected column", async () => {
+  const client = fakeClient({ executeResults: [result([]), result([{ total: 7 }])] });
+  const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
+  assert.equal(await db.prepare("SELECT id FROM titles").first(), null);
+  assert.equal(await db.prepare("SELECT COUNT(*) AS total").first("total"), 7);
+});
+
+test("run maps affected rows and insert row id", async () => {
+  const client = fakeClient({ executeResults: [result([], 1, 42n)] });
+  const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
+  const response = await db.prepare("INSERT INTO titles(id) VALUES (?)").bind("x").run();
+  assert.equal(response.meta.changes, 1);
+  assert.equal(response.meta.last_row_id, 42);
+});
+
+test("batch preserves statement order and requests transactional write mode", async () => {
+  const client = fakeClient({ batchResults: [[result([], 1), result([], 1)]] });
+  const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
+  const response = await db.batch([
+    db.prepare("UPDATE titles SET name=? WHERE id=?").bind("A", "1"),
+    db.prepare("DELETE FROM titles WHERE id=?").bind("2")
+  ]);
+  assert.equal(response.length, 2);
+  assert.equal(client.calls.batch[0].mode, "write");
+  assert.deepEqual(client.calls.batch[0].statements.map(x => x.args), [["A", "1"], ["2"]]);
+});
+
+test("empty batch makes no remote call", async () => {
+  const client = fakeClient();
+  const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
+  assert.deepEqual(await db.batch([]), []);
+  assert.equal(client.calls.batch.length, 0);
+});
+
+test("exec returns affected-row count and close closes the client", async () => {
+  const client = fakeClient({ executeResults: [result([], 3)] });
+  const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
+  assert.deepEqual(await db.exec("DELETE FROM titles"), { count: 3, duration: 0 });
+  db.close();
+  assert.equal(client.calls.closed, true);
+});
+
+test("client errors propagate to callers", async () => {
+  const client = fakeClient({ executeResults: [new Error("remote database unavailable")] });
+  const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
+  await assert.rejects(db.prepare("SELECT 1").first(), /remote database unavailable/);
+});
