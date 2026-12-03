@@ -45,7 +45,7 @@ export async function requireAdmin(request: Request, env: Env, db: AuthDatabase 
   const path = url.pathname;
   const method = request.method.toUpperCase();
   const allowed = (path === "/api/titles" && method === "POST") ||
-    (/^\\/api\\/titles\\/[^/]+$/.test(path) && method === "PUT") ||
+    (/^\/api\/titles\/[^/]+$/.test(path) && method === "PUT") ||
     (path === "/api/media/upload" && method === "POST");
   if (!allowed) return { admin: null, response: json({ error: "This account is limited to Bulk URLs and Auto Bulk URLs. Ask the MaseNet owner for access to other admin tools." }, 403) };
   return { admin, response: null };
