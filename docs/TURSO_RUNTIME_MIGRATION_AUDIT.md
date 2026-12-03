@@ -28,12 +28,12 @@ Before any route is migrated, tests must cover:
 - positional and named parameter binding used by the route;
 - `all()`, `first()`, `first(columnName)`, and `run()` result shapes;
 - empty results, NULL values, blobs, booleans, and large integer handling;
-- `batch()` ordering, rollback/atomicity on a failing statement, and mixed read/write batches;
+- `batch()` ordering, rollback/atomicity on a failing statement, and mixed read/write batches (the current fake-client contract test only verifies ordering and write-mode forwarding; it does not prove remote rollback/atomicity);
 - SQLite/D1 SQL compatibility for every statement in the migrated route;
 - concurrent requests and idempotent schema initialization;
 - session, title, episode, notification, and Telegram end-to-end behavior for the migrated group.
 
-A TypeScript build alone does not establish runtime compatibility.
+The adapter contract tests currently exercise credential validation, result mapping, binding forwarding, empty batches, close behavior, and error propagation using a fake client. They do not yet prove Turso server transaction rollback, SQL dialect parity, or live service behavior. A TypeScript build alone does not establish runtime compatibility.
 
 ## Cutover safety
 
