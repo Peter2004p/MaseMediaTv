@@ -1,10 +1,21 @@
 import type { Env } from "./auth/_shared";
+import { TursoD1Adapter } from "../_shared/turso-d1-adapter";
 
-type PresenceEnv = Env & { DB: D1Database };
+type PresenceEnv = Env & {
+  DB: D1Database;
+  TURSO_URL?: string;
+  TURSO_AUTH_TOKEN?: string;
+  TURSO_RUNTIME_ENABLED?: string;
+};
 
 export const onRequestGet = async ({ env }: { env: PresenceEnv }) => {
+  let turso: TursoD1Adapter | null = null;
   try {
-    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS analytics_presence (
+    // Route-level opt-in only. D1 remains the default until the production cutover is approved.
+    const db: D1Database = env.TURSO_RUNTIME_ENABLED === "true"
+      ? (turso = TursoD1Adapter.connect({ url: env.TURSO_URL || "", authToken: env.TURSO_AUTH_TOKEN || "" })) as unknown as D1Database
+      : env.DB;
+    await db.prepare(`CREATE TABLE IF NOT EXISTS analytics_presence (
       session_key TEXT PRIMARY KEY,
       route TEXT NOT NULL DEFAULT '/',
       last_seen TEXT NOT NULL DEFAULT (datetime('now'))
@@ -15,5 +26,7 @@ export const onRequestGet = async ({ env }: { env: PresenceEnv }) => {
   } catch (error) {
     console.error("MaseNet live presence unavailable", error instanceof Error ? error.message : "unknown error");
     return Response.json({ ok:false, online:null }, { status:503, headers:{ "Cache-Control":"no-store" } });
+  } finally {
+    turso?.close();
   }
 };
