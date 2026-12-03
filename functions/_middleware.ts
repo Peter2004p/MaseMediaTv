@@ -125,10 +125,13 @@ const REVERIFICATION_EXEMPT_PATHS = new Set([
 ]);
 
 export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
+  const url = new URL(request.url);
+  // Temporary production-site maintenance switch. The canonical Pages
+  // hostname is intentionally gated while deployment-specific preview URLs
+  // remain available for validation. Remove this hostname override to reopen.
   const maintenanceMode = ["1", "true", "on"].includes(
     (env.MASENET_MAINTENANCE_MODE || "").trim().toLowerCase()
-  );
-  const url = new URL(request.url);
+  ) || url.hostname === "masetv-cloudflare-migration.pages.dev";
   // Google OAuth start/callback validate state, identity, and admin role in
   // their own handler. A stale Telegram user cookie must not prevent an admin
   // from starting or completing sign-in when the Telegram review lookup fails.
