@@ -13,6 +13,15 @@ Status: planning/audit only. Production continues to use Cloudflare D1.
 - `functions/api/presence.ts` creates and queries its presence table through D1.
 - The repository currently has 89 TypeScript files under `functions/`; a full route-by-route dependency review is still required before changing the runtime database interface.
 
+## SQL behavior that must be proven before webhook migration
+
+The Telegram webhook and title-management routes use two adapter-sensitive patterns:
+
+- DML statements with `RETURNING`, consumed through `.first()` (including `INSERT OR IGNORE ... RETURNING`). The fake-client suite now checks row extraction for this call shape, but only a real Turso integration test can prove the server accepts the SQL and returns the expected row.
+- Multi-statement `.batch()` operations used to save paired AI conversation turns and update/delete groups of title records. The fake-client suite checks statement order and write-mode forwarding only; it does not establish rollback/atomicity when a statement fails midway.
+
+These behaviors are explicit migration gates. Do not move Telegram webhook or title mutation routes to Turso until a disposable test database proves `RETURNING` behavior and confirms a failed batch leaves no partial writes. Avoid running destructive transaction tests against the production Turso database.
+
 ## Additional route dependency findings
 
 A targeted audit of the authentication and user-state routes confirms that migration boundaries must include the session writers as well as their readers:
