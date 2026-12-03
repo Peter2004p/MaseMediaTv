@@ -124,11 +124,16 @@ const REVERIFICATION_EXEMPT_PATHS = new Set([
   "/api/auth/logout",
 ]);
 
-export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => withRouteDatabase(env, async ({ db }) => {
+export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
   const maintenanceMode = ["1", "true", "on"].includes(
     (env.MASENET_MAINTENANCE_MODE || "").trim().toLowerCase()
   );
   const url = new URL(request.url);
+  // Ordinary public pages and assets do not need a database connection when
+  // maintenance is off. API requests and maintenance access still use the
+  // selected runtime database for session and restriction checks.
+  if (!maintenanceMode && !url.pathname.startsWith("/api/")) return next();
+  return withRouteDatabase(env, async ({ db }) => {
   if (maintenanceMode) {
     // Signed-in owner and bulk-admin accounts may open the admin workspace and
     // read data during maintenance. Each API handler still performs its own
@@ -203,3 +208,4 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => w
     return json({ error: "MaseNet could not verify this account's access status. Retry shortly." }, 503);
   }
 });
+};
