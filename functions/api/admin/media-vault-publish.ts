@@ -1,8 +1,10 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { json, requireOwner, type Env } from "../auth/_shared";
 import { onRequestPost as publishAssets } from "./media-vault-assets";
-export const onRequestPost: PagesFunction<Env> = async (context) => {
-  const { request, env } = context;
-  const gate = await requireOwner(request, env);
+export const onRequestPost: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireOwner(request, env, db);
   if (gate.response) return gate.response;
   if (request.headers.get("Origin") !== new URL(request.url).origin) return json({ok:false,error:"Same-origin confirmation is required."},403);
   let body: { assetIds?: string[]; assetId?: string };
@@ -15,5 +17,5 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const found = rows.results || [];
   if (found.length !== ids.length) return json({ok:false,error:"One or more selected files no longer exist. Refresh and try again."},404);
   if (found.some(row => row.status !== "staged")) return json({ok:false,error:"Only files awaiting approval can be published from this Control Center. Refresh and select staged files only."},409);
-  return publishAssets(context);
-};
+  return publishAssets({ ...context, env });
+});
