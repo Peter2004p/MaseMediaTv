@@ -221,19 +221,32 @@ Therefore, the known multi-statement `exec()` limitation is not currently shown 
 **Decision:** do not block the current route migration solely on an unobserved `exec()` use, but retain it as an explicit compatibility check. Hosted Turso integration and rollback testing remain mandatory. Production remains on D1.
 
 
-## Isolated Preview secret aliases — 2026-12-03
+## Production-only isolated schema setup — 2026-12-03
 
-The Pages project already has the canonical `TURSO_URL` and
-`TURSO_AUTH_TOKEN` secret names in its current environment configuration, so
-Cloudflare rejects adding a second variable with the same name. The runtime
-selector now also supports these test-only Preview names:
+The deployment workflow for this project uses the Production environment for
+the isolated schema-creation operation. The user confirmed that Preview does
+not expose the required variables UI in their setup; this migration therefore
+does not depend on Preview configuration.
+
+The isolated test credentials are stored under these Production secret names:
 
 - `MASENET_TEST_TURSO_URL`
 - `MASENET_TEST_TURSO_AUTH_TOKEN`
-- `MASENET_TEST_TURSO_RUNTIME_ENABLED`
 
-The test-only credentials are selected only when the test-only enable flag is
-exactly `true`; otherwise the original D1 default and existing canonical
-Turso configuration behavior are unchanged. Do not enable this flag until the
-test database schema has been created and the test environment is confirmed
-isolated. Do not add or change any Production variables as part of this setup.
+The schema-creation endpoint reads those credentials only when the separate
+`MASENET_TEST_SCHEMA_TARGET_ENABLED` setting is exactly `true`. It refuses
+to run when that switch is off, and validates that the configured URL hostname
+identifies the isolated `masenet-test` database before opening a connection.
+It never falls back to the populated production Turso credentials.
+
+Crucially, `functions/_shared/turso-runtime.ts` does not read either test
+credential or the former `MASENET_TEST_TURSO_RUNTIME_ENABLED` flag. Ordinary
+application routes select D1 unless the separate application-wide
+`TURSO_RUNTIME_ENABLED` flag is explicitly set to `true`. The test schema
+switch therefore cannot route application traffic to the empty test database.
+
+The schema operation has not yet been run. Keep both runtime switches off;
+the next gate is to deploy the guarded endpoint, set only the schema-specific
+Production setting, create and verify the empty test schema, then run hosted
+integration checks against that isolated database. Do not merge or cut over
+the application runtime until those checks and rollback tests pass.
