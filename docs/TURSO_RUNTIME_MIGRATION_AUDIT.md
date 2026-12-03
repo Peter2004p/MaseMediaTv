@@ -63,3 +63,19 @@ The adapter contract tests currently exercise credential validation, result mapp
 - Do not dual-write unless a tested reconciliation strategy exists.
 - Do not switch production bindings, disable maintenance, or retire D1 as part of adapter-only work.
 - Prepare and verify a rollback path before requesting explicit production cutover approval.
+
+
+## First route-level opt-in: live presence
+
+`functions/api/presence.ts` now supports an isolated route-level Turso opt-in through
+`TURSO_RUNTIME_ENABLED=true`, `TURSO_URL`, and `TURSO_AUTH_TOKEN`. When the flag is
+absent or not exactly `true`, it continues to use D1. When enabled, it creates a
+request-scoped adapter, runs the existing presence cleanup/count queries, and closes
+the client in `finally`. An explicitly enabled but misconfigured Turso route fails
+closed with the existing 503 response rather than silently falling back to D1.
+
+This is intentionally limited to the presence endpoint and does not change the
+application-wide database binding or production routing. Before enabling it in a
+deployed environment, confirm the Turso database has the `analytics_presence`
+table/schema and exercise the endpoint against a disposable Turso database. Do not
+enable the flag in production as part of this code change.
