@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { Env, json, requireOwner } from "../auth/_shared";
 
 type LaunchEnv = Env & {
@@ -34,8 +35,8 @@ async function telegramCall(token: string, method: string, payload: Record<strin
   return data;
 }
 
-export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) => {
-  const gate = await requireOwner(request, env);
+export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) => withRouteDatabase(env, async ({ db }) => {
+  const gate = await requireOwner(request, env, db);
   if (gate.response) return gate.response;
   const token = String(env.TELEGRAM_BOT_TOKEN || "").trim();
   if (!token) return json({ error: "TELEGRAM_BOT_TOKEN is not configured." }, 503);
@@ -60,7 +61,7 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
   const campaignId = String(body.campaignId || "masenet-miniapp-launch-2026").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
   if (!campaignId) return json({ error: "Invalid campaign ID." }, 400);
 
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_launch_delivery_log (
+  await db.prepare(`CREATE TABLE IF NOT EXISTS telegram_launch_delivery_log (
     campaign_id TEXT NOT NULL,
     chat_id TEXT NOT NULL,
     post_index INTEGER NOT NULL,
@@ -70,14 +71,14 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (campaign_id, chat_id, post_index)
   )`).run();
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_subscribers (
+  await db.prepare(`CREATE TABLE IF NOT EXISTS telegram_subscribers (
     chat_id TEXT PRIMARY KEY, chat_type TEXT NOT NULL, title TEXT,
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`).run();
 
-  const registered = await env.DB.prepare(
+  const registered = await db.prepare(
     "SELECT chat_id,chat_type,title FROM telegram_subscribers WHERE active=1 AND chat_type IN ('channel','supergroup')"
   ).all<{ chat_id: string; chat_type: string; title: string | null }>();
 
@@ -107,7 +108,7 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
     const report = { channel: destination.title, postsDelivered: 0, pinned: false, errors: [] as string[] };
     for (let index = 0; index < posts.length; index++) {
       const post = posts[index];
-      const previous = await env.DB.prepare(
+      const previous = await db.prepare(
         "SELECT status,message_id FROM telegram_launch_delivery_log WHERE campaign_id=? AND chat_id=? AND post_index=?"
       ).bind(campaignId, destination.chatId, index).first<{ status: string; message_id: number | null }>();
       if (previous?.status === "sent" || previous?.status === "pinned") {
@@ -119,12 +120,12 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
       if (index === 0 && previous?.status === "sent_unpinned" && previous.message_id) {
         try {
           await telegramCall(token, "pinChatMessage", { chat_id: destination.chatId, message_id: previous.message_id, disable_notification: true });
-          await env.DB.prepare("UPDATE telegram_launch_delivery_log SET status='pinned',error=NULL,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
+          await db.prepare("UPDATE telegram_launch_delivery_log SET status='pinned',error=NULL,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
             .bind(campaignId, destination.chatId, index).run();
           report.pinned = true;
         } catch (error) {
           const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
-          await env.DB.prepare("UPDATE telegram_launch_delivery_log SET status='sent_unpinned',error=?,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
+          await db.prepare("UPDATE telegram_launch_delivery_log SET status='sent_unpinned',error=?,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
             .bind(message, campaignId, destination.chatId, index).run();
           report.errors.push("Main post pin: " + message);
           failed++;
@@ -134,7 +135,7 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
         continue;
       }
 
-      await env.DB.prepare(`INSERT INTO telegram_launch_delivery_log (campaign_id,chat_id,post_index,status)
+      await db.prepare(`INSERT INTO telegram_launch_delivery_log (campaign_id,chat_id,post_index,status)
         VALUES (?,?,?,'sending')
         ON CONFLICT(campaign_id,chat_id,post_index) DO UPDATE SET status='sending',error=NULL,updated_at=datetime('now')`
       ).bind(campaignId, destination.chatId, index).run();
@@ -152,19 +153,19 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
         const messageId = Number(sent.result?.message_id || 0);
         if (!messageId) throw new Error("Telegram did not return a message ID.");
         let status = "sent";
-        await env.DB.prepare("UPDATE telegram_launch_delivery_log SET status=?,message_id=?,error=NULL,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
+        await db.prepare("UPDATE telegram_launch_delivery_log SET status=?,message_id=?,error=NULL,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
           .bind(index === 0 ? "sent_unpinned" : status, messageId, campaignId, destination.chatId, index).run();
         report.postsDelivered++;
         delivered++;
         if (index === 0) {
           try {
             await telegramCall(token, "pinChatMessage", { chat_id: destination.chatId, message_id: messageId, disable_notification: true });
-            await env.DB.prepare("UPDATE telegram_launch_delivery_log SET status='pinned',error=NULL,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
+            await db.prepare("UPDATE telegram_launch_delivery_log SET status='pinned',error=NULL,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
               .bind(campaignId, destination.chatId, index).run();
             report.pinned = true;
           } catch (error) {
             const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
-            await env.DB.prepare("UPDATE telegram_launch_delivery_log SET status='sent_unpinned',error=?,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
+            await db.prepare("UPDATE telegram_launch_delivery_log SET status='sent_unpinned',error=?,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
               .bind(message, campaignId, destination.chatId, index).run();
             report.errors.push("Main post pin: " + message);
             failed++;
@@ -172,7 +173,7 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
         }
       } catch (error) {
         const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
-        await env.DB.prepare("UPDATE telegram_launch_delivery_log SET status='failed',error=?,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
+        await db.prepare("UPDATE telegram_launch_delivery_log SET status='failed',error=?,updated_at=datetime('now') WHERE campaign_id=? AND chat_id=? AND post_index=?")
           .bind(message, campaignId, destination.chatId, index).run();
         report.errors.push("Post " + (index + 1) + ": " + message);
         failed++;
@@ -192,8 +193,8 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
   });
 };
 
-export const onRequestGet: PagesFunction<LaunchEnv> = async ({ request, env }) => {
-  const gate = await requireOwner(request, env);
+export const onRequestGet: PagesFunction<LaunchEnv> = async ({ request, env }) => withRouteDatabase(env, async ({ db }) => {
+  const gate = await requireOwner(request, env, db);
   if (gate.response) return gate.response;
   return json({ service: "MaseNet Telegram launch broadcast", requiredPosts: 4, requiredSecrets: ["TELEGRAM_BOT_TOKEN"], destinations: "active registered channels and official MaseMediaTv/MoonDramaC channels" });
-};
+});
