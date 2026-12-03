@@ -1,0 +1,43 @@
+# Turso runtime migration audit
+
+Status: planning/audit only. Production continues to use Cloudflare D1.
+
+## Verified current state
+
+- The production Pages binding remains `DB` backed by D1.
+- `functions/api/auth/_shared.ts` declares `Env.DB: D1Database` and performs admin role/session reads and writes through D1.
+- `functions/api/telegram/webhook.ts` declares a separate local `Env.DB: D1Database` and uses it for subscriber setup and webhook state.
+- `functions/api/titles/index.ts` uses D1 for catalogue reads/writes, Telegram subscriber reads/updates, and title creation.
+- `functions/api/titles/[id].ts` uses D1 for title lookup, episode updates/deletes, status changes, and batched writes.
+- `functions/api/auth/me.ts` and `functions/api/user-library.ts` depend on D1-backed session and profile/library records.
+- `functions/api/presence.ts` creates and queries its presence table through D1.
+- The repository currently has 89 TypeScript files under `functions/`; a full route-by-route dependency review is still required before changing the runtime database interface.
+
+## Migration groups that must stay consistent
+
+1. **Identity and authorization** — admin sessions, site-user sessions, role lookup, OAuth/native/Telegram session creation and logout. Do not move a session reader without moving its writers and the authorization checks it depends on.
+2. **Catalogue and notifications** — title CRUD, episode-level edits/deletes, missing-title request matching, subscriber targeting, and Telegram announcement bookkeeping. These operations must not write related state to different databases.
+3. **Telegram bot state** — webhook, subscribers, channel configuration, access verification, user requests, and bot escalation state. Treat this as one dependency group; the webhook has its own D1 environment declaration.
+4. **User state** — profiles, profile unlocks, watchlists/library payloads, notifications, and preferences.
+5. **Admin and operations** — broadcasts, analytics, social integrations, media-vault metadata, migration/health diagnostics, and any scheduled dispatch endpoints.
+
+## Required adapter compatibility checks
+
+Before any route is migrated, tests must cover:
+
+- positional and named parameter binding used by the route;
+- `all()`, `first()`, `first(columnName)`, and `run()` result shapes;
+- empty results, NULL values, blobs, booleans, and large integer handling;
+- `batch()` ordering, rollback/atomicity on a failing statement, and mixed read/write batches;
+- SQLite/D1 SQL compatibility for every statement in the migrated route;
+- concurrent requests and idempotent schema initialization;
+- session, title, episode, notification, and Telegram end-to-end behavior for the migrated group.
+
+A TypeScript build alone does not establish runtime compatibility.
+
+## Cutover safety
+
+- Keep D1 as the production source of truth until every dependency group has passed integration tests against Turso.
+- Do not dual-write unless a tested reconciliation strategy exists.
+- Do not switch production bindings, disable maintenance, or retire D1 as part of adapter-only work.
+- Prepare and verify a rollback path before requesting explicit production cutover approval.
