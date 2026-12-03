@@ -1,10 +1,14 @@
+import { withRouteDatabase } from "../_shared/turso-runtime.ts";
+import type { TursoRuntimeEnv } from "../_shared/turso-runtime.ts";
 import { json, requireAdmin, type Env } from "./auth/_shared";
 
 type HealthEnv = Env & { DB: D1Database };
 
 // Read-only diagnostics: never changes catalogue, accounts, sessions, or migrations.
-export const onRequestGet = async ({ request, env }: { request: Request; env: HealthEnv }) => {
-  const gate = await requireAdmin(request, env);
+export const onRequestGet = async (context: { request: Request; env: HealthEnv }) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireAdmin(request, env, db);
   if (gate.response) return gate.response;
 
   const checkedAt = new Date().toISOString();
@@ -36,4 +40,4 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: He
     },
     tables
   });
-};
+});
