@@ -8,7 +8,20 @@ import { createClient } from "@libsql/client/web";
  * each route is migrated and tested. Do not switch the production binding
  * merely by adding this adapter.
  */
-type SqlValue = string | number | bigint | boolean | null | ArrayBuffer | Uint8Array;
+type SqlValue = string | number | bigint | null | ArrayBuffer | Uint8Array;
+
+function normalizeSqlValue(value: unknown): SqlValue {
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "bigint" ||
+    value instanceof ArrayBuffer ||
+    value instanceof Uint8Array
+  ) return value;
+  throw new TypeError("Unsupported SQL binding value. Use null, string, number, bigint, boolean, ArrayBuffer, or Uint8Array.");
+}
 
 type D1LikeResult<T = unknown> = {
   success: true;
@@ -49,7 +62,7 @@ export class TursoPreparedStatement {
   }
 
   bind(...values: unknown[]): TursoPreparedStatement {
-    this.values = values as SqlValue[];
+    this.values = values.map(normalizeSqlValue);
     return this;
   }
 
