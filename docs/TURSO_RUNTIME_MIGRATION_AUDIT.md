@@ -219,3 +219,21 @@ A targeted source scan of the principal migrated Pages handlers (middleware, aut
 Therefore, the known multi-statement `exec()` limitation is not currently shown to be exercised by those inspected migrated handlers. This is a scoped source finding, not proof for every unmodified module or external execution surface. Keep a repository-wide callsite scan as a pre-cutover check; if any route-selected callsite is found, either refactor it into individually prepared statements / a tested batch, or implement and test compatible multi-statement handling before enabling Turso.
 
 **Decision:** do not block the current route migration solely on an unobserved `exec()` use, but retain it as an explicit compatibility check. Hosted Turso integration and rollback testing remain mandatory. Production remains on D1.
+
+
+## Isolated Preview secret aliases — 2026-12-03
+
+The Pages project already has the canonical `TURSO_URL` and
+`TURSO_AUTH_TOKEN` secret names in its current environment configuration, so
+Cloudflare rejects adding a second variable with the same name. The runtime
+selector now also supports these test-only Preview names:
+
+- `MASENET_TEST_TURSO_URL`
+- `MASENET_TEST_TURSO_AUTH_TOKEN`
+- `MASENET_TEST_TURSO_RUNTIME_ENABLED`
+
+The test-only credentials are selected only when the test-only enable flag is
+exactly `true`; otherwise the original D1 default and existing canonical
+Turso configuration behavior are unchanged. Do not enable this flag until the
+test database schema has been created and the test environment is confirmed
+isolated. Do not add or change any Production variables as part of this setup.
