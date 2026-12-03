@@ -95,13 +95,33 @@ export const onRequestPost = async ({
     }, 400);
   }
 
-  // Schema setup may target the isolated test DB without enabling Turso for
-  // ordinary application requests. Never reuse the route-runtime switch here.
+  // This endpoint is deliberately restricted to the isolated test database.
+  // It must never fall back to the populated production Turso credentials.
   const testMode = env.MASENET_TEST_SCHEMA_TARGET_ENABLED === "true";
-  const url = (testMode ? env.MASENET_TEST_TURSO_URL : env.TURSO_URL)?.trim();
-  const authToken = (testMode ? env.MASENET_TEST_TURSO_AUTH_TOKEN : env.TURSO_AUTH_TOKEN)?.trim();
+  if (!testMode) {
+    return json({
+      ok: false,
+      status: "test-schema-target-not-enabled",
+      note: "No database was contacted. Enable only the schema-specific test-target setting before using this operation."
+    }, 403);
+  }
+  const url = env.MASENET_TEST_TURSO_URL?.trim();
+  const authToken = env.MASENET_TEST_TURSO_AUTH_TOKEN?.trim();
   if (!url || !authToken) {
-    return json({ ok: false, status: "not-configured" }, 503);
+    return json({ ok: false, status: "test-target-not-configured" }, 503);
+  }
+  let targetHost = "";
+  try {
+    targetHost = new URL(url).hostname.toLowerCase();
+  } catch {
+    return json({ ok: false, status: "test-target-url-invalid" }, 503);
+  }
+  if (!targetHost.includes("masenet-test")) {
+    return json({
+      ok: false,
+      status: "test-target-host-rejected",
+      note: "The configured test URL does not identify the isolated masenet-test database. No connection was opened."
+    }, 403);
   }
 
   let client: any = null;
