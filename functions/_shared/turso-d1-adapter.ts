@@ -152,8 +152,11 @@ export class TursoD1Adapter {
   }
 
   async exec(sql: string): Promise<{ count: number; duration: number }> {
-    const result = await this.client.execute(sql);
-    return { count: result.rowsAffected, duration: 0 };
+    if (!sql.trim()) return { count: 0, duration: 0 };
+    // libsql execute accepts one statement here. D1's count is the number
+    // of statements executed, not the number of rows affected.
+    await this.client.execute(sql);
+    return { count: 1, duration: 0 };
   }
 
   close(): void {
