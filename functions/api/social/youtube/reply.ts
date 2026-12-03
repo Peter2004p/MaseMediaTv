@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../../_shared/turso-runtime.ts";
 import { Env, json, currentAdmin } from "../../auth/_shared";
 type SocialEnv=Env & {YOUTUBE_CLIENT_ID?:string;YOUTUBE_CLIENT_SECRET?:string;YOUTUBE_TOKEN_ENCRYPTION_KEY?:string};
 async function getToken(env:SocialEnv){
@@ -11,8 +12,10 @@ async function getToken(env:SocialEnv){
  const r=await fetch("https://oauth2.googleapis.com/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({client_id:env.YOUTUBE_CLIENT_ID||"",client_secret:env.YOUTUBE_CLIENT_SECRET||"",refresh_token:refresh,grant_type:"refresh_token"})});
  const d=await r.json() as {access_token?:string;error_description?:string};if(!r.ok||!d.access_token)throw new Error(d.error_description||"Could not refresh YouTube access.");return d.access_token;
 }
-export const onRequestPost:PagesFunction<SocialEnv>=async({request,env})=>{
- const admin=await currentAdmin(request,env);if(!admin||admin.role!=="owner")return json({error:"Only the MaseNet owner can publish YouTube replies."},403);
+export const onRequestPost:PagesFunction<SocialEnv>=async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+ const admin=await currentAdmin(request,env,db);if(!admin||admin.role!=="owner")return json({error:"Only the MaseNet owner can publish YouTube replies."},403);
  const body=await request.json().catch(()=>({})) as {commentId?:string;replyText?:string};
  const commentId=String(body.commentId||"").trim(),replyText=String(body.replyText||"").trim().slice(0,1000);
  if(!commentId||!replyText)return json({error:"Select a draft and provide reply text."},400);
@@ -26,4 +29,4 @@ export const onRequestPost:PagesFunction<SocialEnv>=async({request,env})=>{
   await env.DB.prepare("UPDATE social_comment_drafts SET draft_text=?,status='published',published_at=datetime('now') WHERE comment_id=? AND status='pending'").bind(replyText,commentId).run();
   return json({published:true,replyId:data.id});
  }catch(e){return json({error:e instanceof Error?e.message:"Reply could not be published."},500)}
-};
+});
