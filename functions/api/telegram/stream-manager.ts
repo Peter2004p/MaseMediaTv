@@ -14,7 +14,7 @@ type TelegramMessage = {
   from?: { id?: number | string };
   text?: string;
   caption?: string;
-});
+};
 type ParsedStream = {
   url: string; filename: string; title: string; year: string; kind: "movie" | "drama";
   season: number; episode: number; quality: string; codec: string; format: string; host: string;
