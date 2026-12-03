@@ -1,8 +1,11 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { json, requireOwner, type Env as AuthEnv } from "../auth/_shared";
 import { loadMediaVaultConfig } from "./_media-vault-config";
 interface Env extends AuthEnv { MASE_STREAM_BOT_WEBHOOK_SECRET?: string; }
-export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
-  const gate = await requireOwner(request, env);
+export const onRequestPost = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireOwner(request, env, db);
   if (gate.response) return gate.response;
   const origin = new URL(request.url).origin;
   if (request.headers.get("Origin") !== origin) return json({ ok:false,error:"Same-origin confirmation is required." },403);
@@ -30,4 +33,4 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
     if(String(info.url||"")!==webhookUrl) return json({ok:false,error:"Telegram webhook URL did not verify."},502);
     return json({ok:true,message:"MaseNet Media Vault webhook registered and verified.",webhook:info.url,pendingUpdates:Number(info.pending_update_count||0),lastErrorMessage:info.last_error_message||null});
   } catch(error) { return json({ok:false,error:error instanceof Error?error.message:"Could not register the Media Vault webhook."},502); }
-};
+});
