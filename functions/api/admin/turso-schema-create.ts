@@ -76,7 +76,7 @@ export const onRequestPost = async ({
     const tables = sourceRows.filter((row) => row.type === "table" && row.sql);
     const indexes = sourceRows.filter((row) => row.type === "index" && row.sql);
 
-    if (tables.length !== 74 || indexes.length !== 30 ||
+    if (tables.length !== 75 || indexes.length !== 30 ||
         sourceRows.some((row) => !["table", "index"].includes(row.type) || !row.sql)) {
       return json({
         ok: false,
@@ -171,7 +171,7 @@ small{color:#aaa}
 </head>
 <body><main>
 <h1>MaseNet · Prepare Turso database</h1>
-<p>This creates the empty database structure only: 74 tables and 30 indexes, copied from the live D1 schema.</p>
+<p>This creates the empty database structure only: 75 tables and 30 indexes, copied from the live D1 schema.</p>
 <p><strong>No application records will be copied or deleted.</strong> D1 remains MaseNet's active database. The target must be completely empty or the operation will refuse to proceed.</p>
 <button id="create">Create empty Turso schema</button>
 <p id="status" role="status">Only continue if you are signed in as the MaseNet owner.</p>
@@ -181,7 +181,7 @@ small{color:#aaa}
 <script>
 const button=document.getElementById("create");
 button.addEventListener("click",async()=>{
- if(!confirm("Create 74 tables and 30 indexes in the empty Turso database? No application records will be copied."))return;
+ if(!confirm("Create 75 tables and 30 indexes in the empty Turso database? No application records will be copied."))return;
  button.disabled=true;
  document.getElementById("status").textContent="Creating and verifying schema…";
  try{
