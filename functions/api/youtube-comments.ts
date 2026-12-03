@@ -4,7 +4,7 @@ import { Env, json, cookie, sha256, currentAdmin } from "./auth/_shared";
 type CommentsEnv = Env & { OPENAI_API_KEY?: string; OPENAI_MODEL?: string };
 const validVideoId = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9_-]{6,20}$/.test(value);
 
-async function authenticatedUser(request: Request, env: CommentsEnv): Promise<string | null> {
+async function authenticatedUser(request: Request, env: CommentsEnv, db: D1Database): Promise<string | null> {
   const admin = await currentAdmin(request, env, db);
   if (admin) return "admin:" + admin.id;
   const token = cookie(request, "masetv_user_session");
@@ -87,7 +87,7 @@ export const onRequestPost: PagesFunction<CommentsEnv> = async (context) => with
   const waitUntil = context.waitUntil;
   try {
     await ensureTable(env.DB);
-    const userId = await authenticatedUser(request,env);
+    const userId = await authenticatedUser(request,env,db);
     if (!userId) return json({error:"Sign in to comment with your MaseNet profile."},401);
     const raw = await request.text();
     if (raw.length > 5000) return json({error:"Comment request is too large."},413);
