@@ -8,7 +8,7 @@ const allowed: Record<string,string[]> = {
  panelSize:["compact","comfortable","large"], buttonSize:["small","medium","large"],
  avatar:["spark","robot","cat","panda","moon","bubble"], motion:["float","orbit","pulse","still"],
  shape:["glass","orb","cloud","star"], effect:["bubbles","sparkles","none"]
-});
+};
 export const onRequestGet = async (context: { env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
   const env = { ...context.env, DB: db };
   const rows = await env.DB.prepare("SELECT key,value_json FROM site_settings WHERE key IN ('ai_instructions','ai_appearance')").all<{key:string;value_json:string}>();
