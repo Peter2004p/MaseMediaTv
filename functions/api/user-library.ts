@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../_shared/turso-runtime.ts";
 import { Env, json, cookie, sha256, currentAdmin } from "./auth/_shared";
 
 type LibraryPayload = {
@@ -11,12 +12,12 @@ type LibraryPayload = {
 };
 type LibraryEnv = Env;
 
-async function resolveUser(request: Request, env: LibraryEnv): Promise<string | null> {
-  const admin = await currentAdmin(request, env);
+async function resolveUser(request: Request, env: LibraryEnv, db: D1Database): Promise<string | null> {
+  const admin = await currentAdmin(request, env, db);
   if (admin) return "admin:" + admin.id;
   const token = cookie(request, "masetv_user_session");
   if (!token) return null;
-  const user = await env.DB.prepare(
+  const user = await db.prepare(
     "SELECT u.id FROM site_user_sessions s JOIN site_users u ON u.id=s.user_id WHERE s.id_hash=? AND s.expires_at > datetime('now')"
   ).bind(await sha256(token)).first<{ id: string }>();
   return user?.id || null;
@@ -90,21 +91,21 @@ function normalize(body: LibraryPayload) {
   };
 }
 
-export const onRequestGet: PagesFunction<LibraryEnv> = async ({ request, env }) => {
+export const onRequestGet: PagesFunction<LibraryEnv> = async ({ request, env }) => withRouteDatabase(env, async ({ db }) => {
   try {
-    const userId = await resolveUser(request, env);
+    const userId = await resolveUser(request, env, db);
     if (!userId) return json({ error: "Sign in to sync your MaseNet library across devices." }, 401);
-    const defaultId = await ensureTable(env.DB,userId);
+    const defaultId = await ensureTable(db,userId);
     const requested = new URL(request.url).searchParams.get("profileId") || defaultId;
-    const owned = await env.DB.prepare("SELECT id FROM user_profiles WHERE id=? AND user_id=?").bind(requested,userId).first();
+    const owned = await db.prepare("SELECT id FROM user_profiles WHERE id=? AND user_id=?").bind(requested,userId).first();
     if(!owned)return json({error:"Selected profile does not belong to this account."},403);
-    const protectedProfile=await env.DB.prepare("SELECT pin_hash FROM user_profiles WHERE id=? AND user_id=?").bind(requested,userId).first<{pin_hash:string|null}>();
+    const protectedProfile=await db.prepare("SELECT pin_hash FROM user_profiles WHERE id=? AND user_id=?").bind(requested,userId).first<{pin_hash:string|null}>();
     if(protectedProfile?.pin_hash){
       const unlock=request.headers.get("X-MaseNet-Profile-Unlock")||"";
-      const valid=unlock?await env.DB.prepare("SELECT 1 AS ok FROM profile_unlocks WHERE profile_id=? AND user_id=? AND token_hash=? AND expires_at>datetime('now')").bind(requested,userId,await sha256(unlock)).first():null;
+      const valid=unlock?await db.prepare("SELECT 1 AS ok FROM profile_unlocks WHERE profile_id=? AND user_id=? AND token_hash=? AND expires_at>datetime('now')").bind(requested,userId,await sha256(unlock)).first():null;
       if(!valid)return json({error:"Unlock this profile with its PIN to access its private library."},423);
     }
-    const row = await env.DB.prepare("SELECT payload,updated_at FROM profile_library_state WHERE profile_id=?").bind(requested).first<{ payload: string; updated_at: string }>();
+    const row = await db.prepare("SELECT payload,updated_at FROM profile_library_state WHERE profile_id=?").bind(requested).first<{ payload: string; updated_at: string }>();
     let state = normalize({});
     if (row?.payload) {
       try { state = normalize(JSON.parse(row.payload) as LibraryPayload); } catch { /* ignore invalid legacy data */ }
@@ -113,34 +114,34 @@ export const onRequestGet: PagesFunction<LibraryEnv> = async ({ request, env }) 
   } catch {
     return json({ error: "Your library could not be loaded right now." }, 503);
   }
-};
+});
 
 export const onRequestPost: PagesFunction<LibraryEnv> = async ({ request, env }) => {
   try {
-    const userId = await resolveUser(request, env);
+    const userId = await resolveUser(request, env, db);
     if (!userId) return json({ error: "Sign in to sync your MaseNet library across devices." }, 401);
     const raw = await request.text();
     if (raw.length > 40000) return json({ error: "Library update is too large." }, 413);
     let body: LibraryPayload;
     try { body = JSON.parse(raw) as LibraryPayload; } catch { return json({ error: "Invalid library data." }, 400); }
-    const defaultId = await ensureTable(env.DB,userId);
+    const defaultId = await ensureTable(db,userId);
     const profileId = String((body as LibraryPayload & {profileId?:string}).profileId || defaultId);
-    const owned = await env.DB.prepare("SELECT id FROM user_profiles WHERE id=? AND user_id=?").bind(profileId,userId).first();
+    const owned = await db.prepare("SELECT id FROM user_profiles WHERE id=? AND user_id=?").bind(profileId,userId).first();
     if(!owned)return json({error:"Selected profile does not belong to this account."},403);
-    const protectedProfile=await env.DB.prepare("SELECT pin_hash FROM user_profiles WHERE id=? AND user_id=?").bind(profileId,userId).first<{pin_hash:string|null}>();
+    const protectedProfile=await db.prepare("SELECT pin_hash FROM user_profiles WHERE id=? AND user_id=?").bind(profileId,userId).first<{pin_hash:string|null}>();
     if(protectedProfile?.pin_hash){
       const unlock=request.headers.get("X-MaseNet-Profile-Unlock")||"";
-      const valid=unlock?await env.DB.prepare("SELECT 1 AS ok FROM profile_unlocks WHERE profile_id=? AND user_id=? AND token_hash=? AND expires_at>datetime('now')").bind(profileId,userId,await sha256(unlock)).first():null;
+      const valid=unlock?await db.prepare("SELECT 1 AS ok FROM profile_unlocks WHERE profile_id=? AND user_id=? AND token_hash=? AND expires_at>datetime('now')").bind(profileId,userId,await sha256(unlock)).first():null;
       if(!valid)return json({error:"Unlock this profile with its PIN to change its private library."},423);
     }
-    const existing = await env.DB.prepare("SELECT payload FROM profile_library_state WHERE profile_id=?").bind(profileId).first<{ payload: string }>();
+    const existing = await db.prepare("SELECT payload FROM profile_library_state WHERE profile_id=?").bind(profileId).first<{ payload: string }>();
     let previous: LibraryPayload = {};
     if (existing?.payload) { try { previous = JSON.parse(existing.payload) as LibraryPayload; } catch { previous = {}; } }
     const state = normalize({ ...previous, ...body });
-    await env.DB.prepare("INSERT INTO profile_library_state(profile_id,payload,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(profile_id) DO UPDATE SET payload=excluded.payload,updated_at=datetime('now')")
+    await db.prepare("INSERT INTO profile_library_state(profile_id,payload,updated_at) VALUES(?,?,datetime('now')) ON CONFLICT(profile_id) DO UPDATE SET payload=excluded.payload,updated_at=datetime('now')")
       .bind(profileId, JSON.stringify(state)).run();
     return json({ ok: true, state, profileId });
   } catch {
     return json({ error: "Your library could not be saved right now." }, 503);
   }
-};
+});
