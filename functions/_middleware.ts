@@ -123,9 +123,9 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
     // role/owner authorization. All writes remain blocked until cutover.
     const method = request.method.toUpperCase();
     if (["GET", "HEAD"].includes(method) && await hasActiveAdminSession(request, env)) {
-      if (MAINTENANCE_OWNER_READ_PATHS.has(url.pathname) || url.pathname.startsWith("/api/")) {
-        return next();
-      }
+      // Authenticated admins may load any page or read endpoint, including the
+      // actual dashboard route and its static assets. Writes remain blocked.
+      return next();
     }
     // Explicit migration diagnostics retain their own route-level authorization.
     if (url.pathname.startsWith("/api/") && MAINTENANCE_API_EXEMPT_PATHS.has(url.pathname)) {
