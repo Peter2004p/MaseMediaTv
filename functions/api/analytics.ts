@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../_shared/turso-runtime.ts";
 import { json, requireAdmin, type Env } from "./auth/_shared";
 
 type AnalyticsEnv = Env & { DB: D1Database };
@@ -23,7 +24,10 @@ async function ensureTable(db: D1Database) {
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_title_events_analytics ON title_user_events(event_type,created_at DESC)").run();
 }
 
-export const onRequestPost = async ({ request, env }: { request: Request; env: AnalyticsEnv }) => {
+export const onRequestPost = async (context: { request: Request; env: AnalyticsEnv }) => withRouteDatabase(context.env, async (context) => withRouteDatabase(context.env, async ({ db }) => {
+
+  const request = context.request;
+  const env = { ...context.env, DB: db };
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
   const raw = await request.text();
   if (raw.length > 4096) return json({ error: "Analytics event is too large" }, 413);
@@ -76,8 +80,11 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: A
   }
 };
 
-export const onRequestGet = async ({ request, env }: { request: Request; env: AnalyticsEnv }) => {
-  const gate = await requireAdmin(request, env);
+export const onRequestGet = async (context: { request: Request; env: AnalyticsEnv }) => withRouteDatabase(context.env, async (context) => withRouteDatabase(context.env, async ({ db }) => {
+
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireAdmin(request, env, db);
   if (gate.response) return gate.response;
   try {
     await ensureTable(env.DB);
@@ -97,4 +104,4 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: An
     console.error("Analytics summary failed", error instanceof Error ? error.message : "unknown error");
     return json({ error: "Analytics summary unavailable" }, 503);
   }
-};
+});
