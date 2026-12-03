@@ -281,13 +281,14 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: M
   try { body = await request.json() as { action?: string; confirm?: string }; }
   catch { return json({ ok: false, status: "invalid-json" }, 400); }
   if (body.confirm !== "MASENET_COPY_D1_TO_TURSO") return json({ ok: false, status: "confirmation-required" }, 400);
-  if (!["start", "copy", "diagnose"].includes(body.action || "")) return json({ ok: false, status: "invalid-action" }, 400);
+  if (!["start", "copy", "diagnose", "verify"].includes(body.action || "")) return json({ ok: false, status: "invalid-action" }, 400);
   const url = env.TURSO_URL?.trim();
   const authToken = env.TURSO_AUTH_TOKEN?.trim();
   if (!url || !authToken) return json({ ok: false, status: "not-configured" }, 503);
   const client = createClient({ url, authToken });
   try {
     if (body.action === "start") return await startMigration(env, client);
+    if (body.action === "verify") return await verifyMigration(env, client);
     if (body.action === "diagnose") {
       const state = await getState(client);
       const dependencies = await getForeignKeyDependencies(env, state.map((row) => row.table_name));
