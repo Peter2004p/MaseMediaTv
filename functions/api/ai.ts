@@ -39,8 +39,7 @@ function extractWebSources(output: Array<{type?:string;action?:{sources?:Array<{
   return [...found.entries()].slice(0,6).map(([url,title]) => title === url ? url : title + ": " + url);
 }
 
-export const onRequestPost = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async (context) => withRouteDatabase(context.env, async ({ db }) => {
-
+export const onRequestPost = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
   const request = context.request;
   const env = { ...context.env, DB: db };
   const body = await request.json().catch(() => ({})) as { message?: unknown; images?: Array<{data?:unknown;mimeType?:unknown}>; audios?: Array<{data?:unknown;mimeType?:unknown}>; adminMode?: boolean; viewerName?: string; history?: Array<{role?:unknown;content?:unknown}> };
