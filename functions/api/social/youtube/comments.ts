@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../../_shared/turso-runtime.ts";
 import { Env, json, currentAdmin } from "../../auth/_shared";
 
 type SocialEnv = Env & { YOUTUBE_CLIENT_ID?:string; YOUTUBE_CLIENT_SECRET?:string; YOUTUBE_TOKEN_ENCRYPTION_KEY?:string; OPENAI_API_KEY?:string; OPENAI_MODEL?:string; GEMINI_API_KEY?:string; GEMINI_MODEL?:string };
@@ -16,8 +17,10 @@ async function accessToken(env:SocialEnv):Promise<string>{
   if(!response.ok||!data.access_token) throw new Error(data.error_description||"Google could not refresh the YouTube access token.");
   return data.access_token;
 }
-export const onRequestGet:PagesFunction<SocialEnv>=async({request,env})=>{
-  const admin=await currentAdmin(request,env);
+export const onRequestGet:PagesFunction<SocialEnv>=async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const admin=await currentAdmin(request,env,db);
   if(!admin||admin.role!=="owner") return json({error:"Only the MaseNet owner can read YouTube comments."},403);
   try{
     const token=await accessToken(env);
@@ -30,9 +33,11 @@ export const onRequestGet:PagesFunction<SocialEnv>=async({request,env})=>{
     const map=new Map((drafts.results||[]).map(x=>[x.commentId,x]));
     return json({items:items.map(x=>({...x,draft:map.get(x.commentId)||null})),count:items.length});
   }catch(e){return json({error:e instanceof Error?e.message:"Could not load YouTube comments."},500)}
-};
-export const onRequestPost:PagesFunction<SocialEnv>=async({request,env})=>{
-  const admin=await currentAdmin(request,env);
+});
+export const onRequestPost:PagesFunction<SocialEnv>=async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const admin=await currentAdmin(request,env,db);
   if(!admin||admin.role!=="owner") return json({error:"Only the MaseNet owner can create reply drafts."},403);
   const body=await request.json().catch(()=>({})) as {commentId?:string;videoId?:string;videoTitle?:string;author?:string;commentText?:string};
   const commentId=String(body.commentId||"").slice(0,180), commentText=String(body.commentText||"").trim().slice(0,3000);
@@ -48,4 +53,4 @@ export const onRequestPost:PagesFunction<SocialEnv>=async({request,env})=>{
   const id=crypto.randomUUID();
   await env.DB.prepare("INSERT INTO social_comment_drafts(id,comment_id,video_id,video_title,author,comment_text,draft_text,status) VALUES(?,?,?,?,?,?,?,'pending') ON CONFLICT(comment_id) DO UPDATE SET video_id=excluded.video_id,video_title=excluded.video_title,author=excluded.author,comment_text=excluded.comment_text,draft_text=excluded.draft_text,status='pending',created_at=datetime('now')").bind(id,commentId,String(body.videoId||""),String(body.videoTitle||""),String(body.author||""),commentText,draft).run();
   return json({draft,status:"pending"});
-};
+});
