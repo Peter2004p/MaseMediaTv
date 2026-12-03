@@ -59,6 +59,31 @@ function sessionCookie(request: Request): string | null {
   return null;
 }
 
+function adminSessionCookie(request: Request): string | null {
+  for (const item of (request.headers.get("Cookie") || "").split(";")) {
+    const index = item.indexOf("=");
+    if (index > 0 && item.slice(0, index).trim() === "masetv_session") {
+      try { return decodeURIComponent(item.slice(index + 1).trim()); }
+      catch { return null; }
+    }
+  }
+  return null;
+}
+
+async function hasActiveAdminSession(request: Request, env: Env): Promise<boolean> {
+  const token = adminSessionCookie(request);
+  if (!token) return false;
+  try {
+    const admin = await env.DB.prepare(
+      "SELECT a.id FROM admin_sessions s JOIN admins a ON a.id=s.admin_id JOIN admin_roles r ON lower(r.email)=lower(a.email) WHERE s.id_hash=? AND s.expires_at>datetime('now') AND r.role IN ('owner','bulk') LIMIT 1"
+    ).bind(await sha256(token)).first<{ id: string }>();
+    return Boolean(admin?.id);
+  } catch {
+    // Fail closed: database or session-check errors must not bypass maintenance.
+    return false;
+  }
+}
+
 // These endpoints remain reachable during maintenance because each handler
 // independently enforces owner/admin authentication. All other API and page
 // requests receive the maintenance response.
@@ -93,16 +118,16 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
   );
   const url = new URL(request.url);
   if (maintenanceMode) {
-    // Only explicitly listed migration diagnostics may pass through; their
-    // route handlers still perform owner authentication before returning data.
-    // The private admin portal shell is safe to serve during maintenance.
-    // Its inventory endpoint is GET-only here and independently requires the owner session.
-    if (["GET", "HEAD"].includes(request.method.toUpperCase()) && MAINTENANCE_OWNER_READ_PATHS.has(url.pathname)) {
-      return next();
+    // Signed-in owner and bulk-admin accounts may open the admin workspace and
+    // read data during maintenance. Each API handler still performs its own
+    // role/owner authorization. All writes remain blocked until cutover.
+    const method = request.method.toUpperCase();
+    if (["GET", "HEAD"].includes(method) && await hasActiveAdminSession(request, env)) {
+      if (MAINTENANCE_OWNER_READ_PATHS.has(url.pathname) || url.pathname.startsWith("/api/")) {
+        return next();
+      }
     }
-    if (url.pathname === "/api/admin/media-vault-assets" && request.method.toUpperCase() === "GET") {
-      return next();
-    }
+    // Explicit migration diagnostics retain their own route-level authorization.
     if (url.pathname.startsWith("/api/") && MAINTENANCE_API_EXEMPT_PATHS.has(url.pathname)) {
       return next();
     }
