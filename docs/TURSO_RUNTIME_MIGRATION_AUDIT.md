@@ -204,3 +204,15 @@ Keep this preview Worker isolated. Before connecting it to production catalogue 
 The two schedulers that call production Pages endpoints inherit the Pages request-scoped selector through their target handlers. The Asian discovery preview is a separate D1-backed execution surface and remains outside the production catalogue migration boundary unless a future, explicit integration decision changes that. The legacy AppDeploy cron manifest remains a separate unresolved deployment-state check.
 
 **No Cloudflare Worker schedule, script, binding, or production database was modified during this inventory.** The D1 production default and `TURSO_RUNTIME_ENABLED=OFF` decision remain unchanged.
+
+## Latest branch CI verification — 2026-12-03
+
+Commit `a8e10d3b6ad5e76b6fd531fc718ef00c43c38519` completed both pull-request workflows successfully:
+
+- **MaseNet Pages build:** dependency installation, Pages Functions type-check/frontend build, and `npm run test:turso-adapter` all passed.
+- **Cloudflare migration frontend build:** dependency installation, frontend build, Functions type-check, and `npm run test:turso-adapter` all passed.
+- The adapter test step includes fake-client contract checks and a local in-memory libsql integration test for DML `RETURNING`, failed-batch rollback, and a presence-table cleanup/query scenario.
+
+These are local/CI compatibility checks only. They do not constitute a connection to the hosted Turso service or a complete route-level test against a disposable hosted database. The latest documentation-only commit does not change application runtime behavior.
+
+**Gate status:** CI build and adapter suite passed; hosted Turso route integration remains blocked on a separate disposable database and its credentials. Production D1 remains unchanged.
