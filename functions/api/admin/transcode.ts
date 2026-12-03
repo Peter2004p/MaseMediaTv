@@ -49,7 +49,7 @@ export const onRequestPost = async (context: { request: Request; env: Env }) => 
   const body = await upstream.json().catch(() => ({})) as Record<string, unknown>;
   if (!upstream.ok) return json({ error: typeof body.message === "string" ? body.message : "Conversion service rejected the job.", providerStatus: upstream.status }, upstream.status === 429 ? 429 : 502);
   return json({ ok: true, job: body, note: "Conversion is asynchronous. Poll GET /api/admin/transcode?jobId=<job id> to check status. Free-tier jobs are limited to 10 minutes and 10 jobs per month." }, 202);
-};
+});
 
 export const onRequestGet = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
   const request = context.request;
