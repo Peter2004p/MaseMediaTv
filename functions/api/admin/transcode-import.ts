@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { json, requireAdmin, type Env as AuthEnv } from "../auth/_shared";
 
 interface Env extends AuthEnv { VT_API_KEY?: string; MEDIA_BUCKET?: R2Bucket; }
@@ -7,8 +8,10 @@ type Episode = { id?: string; quality?: string; streamUrl?: string; qualities?: 
 const API = "https://videotranscode.cloud/api/v1/jobs";
 const MAX_BYTES = 1_500_000_000;
 
-export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
-  const auth = await requireAdmin(request, env);
+export const onRequestPost = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const auth = await requireAdmin(request, env, db);
   if (auth.response) return auth.response;
   if (!env.VT_API_KEY) return json({ error: "Video conversion is not configured. Add the VT_API_KEY secret to Cloudflare Pages." }, 503);
   if (!env.MEDIA_BUCKET) return json({ error: "Permanent video storage is not configured. The MEDIA_BUCKET R2 binding is missing." }, 503);
@@ -100,4 +103,4 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
   }
 
   return json({ ok: true, episodeId, quality, streamUrl, storagePath: objectPath, bytes: size, message: "Converted MP4 saved in R2 and added to this episode. The original source URL was retained in episode metadata." });
-};
+});
