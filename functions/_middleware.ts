@@ -1,8 +1,13 @@
+import { withRouteDatabase } from "./_shared/turso-runtime.ts";
+
 interface Env {
   DB: D1Database;
   // Set this Pages environment variable to "on" only during the final,
   // coordinated data-copy window. It is OFF when unset.
   MASENET_MAINTENANCE_MODE?: string;
+  TURSO_URL?: string;
+  TURSO_AUTH_TOKEN?: string;
+  TURSO_RUNTIME_ENABLED?: string;
 }
 
 const json = (data: unknown, status = 200) =>
@@ -74,7 +79,7 @@ async function hasActiveAdminSession(request: Request, env: Env): Promise<boolea
   const token = adminSessionCookie(request);
   if (!token) return false;
   try {
-    const admin = await env.DB.prepare(
+    const admin = await db.prepare(
       "SELECT a.id FROM admin_sessions s JOIN admins a ON a.id=s.admin_id JOIN admin_roles r ON lower(r.email)=lower(a.email) WHERE s.id_hash=? AND s.expires_at>datetime('now') AND r.role IN ('owner','bulk') LIMIT 1"
     ).bind(await sha256(token)).first<{ id: string }>();
     return Boolean(admin?.id);
@@ -119,7 +124,7 @@ const REVERIFICATION_EXEMPT_PATHS = new Set([
   "/api/auth/logout",
 ]);
 
-export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
+export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => withRouteDatabase(env, async ({ db }) => {
   const maintenanceMode = ["1", "true", "on"].includes(
     (env.MASENET_MAINTENANCE_MODE || "").trim().toLowerCase()
   );
@@ -152,7 +157,7 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
   if (!token) return next();
 
   try {
-    const session = await env.DB.prepare(
+    const session = await db.prepare(
       "SELECT u.email FROM site_user_sessions s JOIN site_users u ON u.id=s.user_id WHERE s.id_hash=? AND s.expires_at>datetime('now')"
     ).bind(await sha256(token)).first<{ email: string }>();
 
@@ -164,8 +169,8 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
 
     if (REVERIFICATION_EXEMPT_PATHS.has(url.pathname)) return next();
 
-    await env.DB.prepare("CREATE TABLE IF NOT EXISTS telegram_access_reviews (chat_id TEXT PRIMARY KEY,status TEXT NOT NULL DEFAULT 'clear',reason TEXT NOT NULL DEFAULT '',flagged_at TEXT,deadline_at TEXT,updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
-    const review = await env.DB.prepare(
+    await db.prepare("CREATE TABLE IF NOT EXISTS telegram_access_reviews (chat_id TEXT PRIMARY KEY,status TEXT NOT NULL DEFAULT 'clear',reason TEXT NOT NULL DEFAULT '',flagged_at TEXT,deadline_at TEXT,updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+    const review = await db.prepare(
       "SELECT status,deadline_at FROM telegram_access_reviews WHERE chat_id=?"
     ).bind(chatId).first<{ status: string; deadline_at: string | null }>();
 
@@ -173,10 +178,10 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
 
     let status = review.status;
     if (["warning", "submitted"].includes(status) && review.deadline_at) {
-      await env.DB.prepare(
+      await db.prepare(
         "UPDATE telegram_access_reviews SET status='restricted',updated_at=datetime('now') WHERE chat_id=? AND status IN ('warning','submitted') AND datetime(deadline_at)<=datetime('now')"
       ).bind(chatId).run();
-      const latest = await env.DB.prepare(
+      const latest = await db.prepare(
         "SELECT status FROM telegram_access_reviews WHERE chat_id=?"
       ).bind(chatId).first<{ status: string }>();
       status = latest?.status || status;
@@ -197,4 +202,4 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
     console.error("MaseNet Telegram API restriction middleware failed:", error instanceof Error ? error.message : String(error));
     return json({ error: "MaseNet could not verify this account's access status. Retry shortly." }, 503);
   }
-};
+});
