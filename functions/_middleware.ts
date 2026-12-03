@@ -186,8 +186,8 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
     // Google users and unrelated cookies keep their existing API behavior.
     if (!session?.email?.startsWith("telegram-")) return next();
 
-    const chatId = session.email.slice("telegram-".length).replace(/@telegram\\.local$/, "");
-    if (!/^\\d+$/.test(chatId)) return json({ error: "Telegram account session is invalid." }, 401);
+    const chatId = session.email.slice("telegram-".length).replace(/@telegram\.local$/, "");
+    if (!/^\d+$/.test(chatId)) return json({ error: "Telegram account session is invalid." }, 401);
 
     if (REVERIFICATION_EXEMPT_PATHS.has(url.pathname)) return next();
 
