@@ -132,7 +132,7 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
   // Ordinary public pages and assets do not need a database connection when
   // maintenance is off. API requests and maintenance access still use the
   // selected runtime database for session and restriction checks.
-  if (!maintenanceMode && !url.pathname.startsWith("/api/")) return next();
+  if (!maintenanceMode && (!url.pathname.startsWith("/api/") || !sessionCookie(request))) return next();
   return withRouteDatabase(env, async ({ db }) => {
   if (maintenanceMode) {
     // Signed-in owner and bulk-admin accounts may open the admin workspace and
