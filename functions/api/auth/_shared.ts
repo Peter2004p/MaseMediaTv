@@ -32,7 +32,7 @@ export async function ensureAdminRoles(env: Env, db: AuthDatabase = env.DB) {
   }
   return owner;
 }
-export async function currentAdmin(request: Request, env: Env, db?: AuthDatabase) {
+export async function currentAdmin(request: Request, env: Env, db?: AuthDatabase): Promise<{ id: string; email: string; role: AdminRole } | null> {
   if (!db) return withRouteDatabase(env, ({ db: selected }) => currentAdmin(request, env, selected));
   const token = cookie(request, "masetv_session");
   if (!token) return null;
