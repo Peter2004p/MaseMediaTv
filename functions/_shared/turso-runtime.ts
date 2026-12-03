@@ -17,7 +17,7 @@ export type RouteDatabase = {
 /**
  * Selects a database for one request. D1 remains the default; Turso is used
  * only when the route's explicit opt-in flag is exactly "true".
- * The caller must invoke close() in finally.
+ * The caller must invoke close() in finally, or use withRouteDatabase().
  */
 export function createRouteDatabase(
   env: TursoRuntimeEnv,
@@ -35,4 +35,21 @@ export function createRouteDatabase(
     source: "turso",
     close: () => adapter.close()
   };
+}
+
+/**
+ * Runs one route operation with a request-scoped database and guarantees
+ * cleanup on both success and failure. Use this for all newly migrated routes.
+ */
+export async function withRouteDatabase<T>(
+  env: TursoRuntimeEnv,
+  operation: (database: RouteDatabase) => Promise<T>,
+  clientFactory: typeof createClient = createClient
+): Promise<T> {
+  const selected = createRouteDatabase(env, clientFactory);
+  try {
+    return await operation(selected);
+  } finally {
+    selected.close();
+  }
 }
