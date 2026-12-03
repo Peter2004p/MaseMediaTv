@@ -13,6 +13,19 @@ Status: planning/audit only. Production continues to use Cloudflare D1.
 - `functions/api/presence.ts` creates and queries its presence table through D1.
 - The repository currently has 89 TypeScript files under `functions/`; a full route-by-route dependency review is still required before changing the runtime database interface.
 
+## Additional route dependency findings
+
+A targeted audit of the authentication and user-state routes confirms that migration boundaries must include the session writers as well as their readers:
+
+- Google sign-in creates both admin and site-user records/sessions.
+- Google callback creates short-lived native exchange codes and admin/site-user sessions.
+- Native exchange consumes the one-time code; logout deletes admin and site-user sessions.
+- Telegram sign-in creates site-user records/sessions and depends on Telegram access verification.
+- Profiles and profile preferences share the same user session and profile/unlock tables; notifications and preferences also resolve users through the shared session/auth helpers.
+- Telegram access-status has its own D1 environment declaration and creates/updates verification state.
+
+Do not migrate only `auth/me` or the profile read APIs. Session creation, exchange, logout, authorization, and profile state must use the same database during a migration stage.
+
 ## Migration groups that must stay consistent
 
 1. **Identity and authorization** — admin sessions, site-user sessions, role lookup, OAuth/native/Telegram session creation and logout. Do not move a session reader without moving its writers and the authorization checks it depends on.
@@ -25,7 +38,7 @@ Status: planning/audit only. Production continues to use Cloudflare D1.
 
 Before any route is migrated, tests must cover:
 
-- positional and named parameter binding used by the route;
+- positional and named parameter binding used by the route, including boolean-to-SQLite integer normalization;
 - `all()`, `first()`, `first(columnName)`, and `run()` result shapes;
 - empty results, NULL values, blobs, booleans, and large integer handling;
 - `batch()` ordering, rollback/atomicity on a failing statement, and mixed read/write batches (the current fake-client contract test only verifies ordering and write-mode forwarding; it does not prove remote rollback/atomicity);
@@ -33,7 +46,7 @@ Before any route is migrated, tests must cover:
 - concurrent requests and idempotent schema initialization;
 - session, title, episode, notification, and Telegram end-to-end behavior for the migrated group.
 
-The adapter contract tests currently exercise credential validation, result mapping, binding forwarding, empty batches, close behavior, and error propagation using a fake client. They do not yet prove Turso server transaction rollback, SQL dialect parity, or live service behavior. A TypeScript build alone does not establish runtime compatibility.
+The adapter contract tests currently exercise credential validation, result mapping, positional binding forwarding, boolean-to-SQLite integer normalization, rejection of unsupported binding values, empty batches, close behavior, and error propagation using a fake client. They do not yet prove Turso server transaction rollback, SQL dialect parity, or live service behavior. A TypeScript build alone does not establish runtime compatibility.
 
 ## Cutover safety
 
