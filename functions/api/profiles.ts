@@ -53,8 +53,8 @@ export const onRequestGet: PagesFunction<ProfileEnv> = async ({request,env}) => 
     const rows=await db.prepare("SELECT id,name,avatar,is_kids,CASE WHEN pin_hash IS NULL THEN 0 ELSE 1 END AS has_pin,created_at FROM user_profiles WHERE user_id=? ORDER BY created_at,id").bind(userId).all();
     return json({profiles:(rows.results||[]).map(profileShape),maxProfiles:6});
   } catch { return json({error:"Profiles could not be loaded."},503); }
-};
-export const onRequestPost: PagesFunction<ProfileEnv> = async ({request,env}) => {
+});
+export const onRequestPost: PagesFunction<ProfileEnv> = async ({request,env}) => withRouteDatabase(env, async ({ db }) => {
   try {
     const userId=await resolveUser(request,env,db); if(!userId)return json({error:"Sign in to manage profiles."},401);
     const raw=await request.text(); if(raw.length>5000)return json({error:"Request too large."},413);
