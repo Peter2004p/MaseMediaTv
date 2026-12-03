@@ -1,20 +1,14 @@
 import type { Env } from "./auth/_shared";
-import { TursoD1Adapter } from "../_shared/turso-d1-adapter";
+import { createRouteDatabase, type TursoRuntimeEnv } from "../_shared/turso-runtime";
 
-type PresenceEnv = Env & {
-  DB: D1Database;
-  TURSO_URL?: string;
-  TURSO_AUTH_TOKEN?: string;
-  TURSO_RUNTIME_ENABLED?: string;
-};
+type PresenceEnv = Env & TursoRuntimeEnv;
 
 export const onRequestGet = async ({ env }: { env: PresenceEnv }) => {
-  let turso: TursoD1Adapter | null = null;
+  let selected: ReturnType<typeof createRouteDatabase> | null = null;
   try {
     // Route-level opt-in only. D1 remains the default until the production cutover is approved.
-    const db: D1Database = env.TURSO_RUNTIME_ENABLED === "true"
-      ? (turso = TursoD1Adapter.connect({ url: env.TURSO_URL || "", authToken: env.TURSO_AUTH_TOKEN || "" })) as unknown as D1Database
-      : env.DB;
+    selected = createRouteDatabase(env);
+    const db = selected.db;
     await db.prepare(`CREATE TABLE IF NOT EXISTS analytics_presence (
       session_key TEXT PRIMARY KEY,
       route TEXT NOT NULL DEFAULT '/',
@@ -27,6 +21,6 @@ export const onRequestGet = async ({ env }: { env: PresenceEnv }) => {
     console.error("MaseNet live presence unavailable", error instanceof Error ? error.message : "unknown error");
     return Response.json({ ok:false, online:null }, { status:503, headers:{ "Cache-Control":"no-store" } });
   } finally {
-    turso?.close();
+    selected?.close();
   }
 };
