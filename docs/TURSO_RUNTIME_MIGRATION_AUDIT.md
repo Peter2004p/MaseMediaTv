@@ -147,3 +147,28 @@ The inspected Telegram init-data signature verifier, bot-info lookup, media-file
 The 90-file inventory is limited to Pages Functions TypeScript. It is not proof that every scheduled task, build-time script, external worker, or connected service has been inventoried. Search those execution surfaces separately before a production cutover. Also retain end-to-end checks for helper callsites and the exact SQL semantics they rely on.
 
 **Decision unchanged:** keep the migration-control endpoints on D1 as source readers, keep D1 as production, and do not test destructive migration operations against the existing populated Turso database.
+
+## Scheduled and external execution-surface inventory — 2026-12-03
+
+A repository-wide recursive Git tree review identified the following scheduled execution surfaces:
+
+### Legacy AppDeploy Telegram fallback manifest
+
+- The root `cron.json` and `appdeploy-source/cron.json` both declare a five-minute `telegram-fallback` job targeting `telegramFallbackHandler`.
+- The handler is defined in `appdeploy-source/backend/index.ts`, not under the active Cloudflare Pages `functions/` directory.
+- That legacy handler calls `pollTelegramOnce()`, which uses the AppDeploy SDK database abstraction, Telegram `getUpdates`, and webhook delete/set operations. Its configured webhook URL and application URL point to the historical AppDeploy deployment.
+- The root README identifies `appdeploy-source` as a historical backup rather than the active Cloudflare deployment source. The Pages repository tree contains no Pages scheduled-event entry point or separate Worker source for this handler.
+- Therefore, this manifest/handler is not part of the request-scoped Turso selector implementation and must not be mechanically rewritten to use Turso. Its actual scheduler deployment state cannot be established from the Git repository alone. Before retiring the legacy AppDeploy deployment, independently confirm whether its five-minute cron is still enabled; if it is active, assess its Telegram polling/webhook side effects and avoid running it concurrently with the current Cloudflare webhook.
+
+### GitHub Actions production monitor
+
+- `.github/workflows/masenet-production-reliability.yml` runs every 15 minutes and on pushes to `cloudflare-migration`.
+- Its scheduled job makes read-only HTTP requests to the production `/api/_health` endpoint and homepage, checking database readiness, catalogue presence, and media-storage readiness.
+- It does not directly connect to D1 or Turso, issue SQL, or write application records. It therefore does not require a database adapter migration. Its HTTP health request exercises the deployed Pages route and whatever database that route selects in that environment.
+- The build workflows are CI jobs, not scheduled application database workers.
+
+### Inventory conclusion and remaining external verification
+
+The repository-level scheduled-job inventory now distinguishes the legacy AppDeploy polling job from the active Pages request handlers and the read-only GitHub Actions monitor. No separate Cloudflare Worker source or scheduled-event handler was found in the current branch tree. This does not prove that no separately configured Worker, AppDeploy scheduler, external automation, or third-party service exists outside the repository. Check Cloudflare account Worker/cron configuration and the legacy AppDeploy project configuration before declaring the external execution-surface audit complete.
+
+**Decision unchanged:** D1 remains production; `TURSO_RUNTIME_ENABLED` remains OFF. Do not activate the legacy polling job as a migration workaround, do not run it alongside the live Telegram webhook without verifying its effects, and do not cut over production based on this repository inventory alone.
