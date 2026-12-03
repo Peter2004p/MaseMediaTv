@@ -87,24 +87,54 @@ export const onRequestPost = async ({
     }
 
     const existing = await listSchema(client);
+    let additiveRepair = false;
     if (existing.length !== 0) {
-      return json({
-        ok: false,
-        status: "target-not-empty",
-        target: {
-          tables: existing.filter((row) => row.type === "table").length,
-          indexes: existing.filter((row) => row.type === "index").length
-        },
-        note: "Refusing to modify a non-empty Turso database."
-      }, 409);
+      const key = (row: SchemaRow) => `${row.type}:${row.name}`;
+      const expected = new Map(sourceRows.map((row) => [key(row), row.sql]));
+      const actual = new Map(existing.map((row) => [key(row), row.sql]));
+      const missing = [...expected.keys()].filter((item) => !actual.has(item));
+      const extra = [...actual.keys()].filter((item) => !expected.has(item));
+      const changed = [...expected.keys()].filter((item) =>
+        actual.has(item) &&
+        (expected.get(item) || "").replace(/\\s+/g, " ").trim().toLowerCase() !==
+        (actual.get(item) || "").replace(/\\s+/g, " ").trim().toLowerCase()
+      );
+      const supportTableKey = "table:telegram_support_sessions";
+      const supportTableSql = "CREATE TABLE telegram_support_sessions (chat_id TEXT PRIMARY KEY, category TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT(datetime('now')))";
+      const sourceSupportTable = tables.find((row) => row.name === "telegram_support_sessions");
+      const sourceSupportCount = await env.DB.prepare(
+        "SELECT COUNT(*) AS row_count FROM telegram_support_sessions"
+      ).first<{ row_count: number }>();
+      const onlyExpectedMissingTable =
+        missing.length === 1 &&
+        missing[0] === supportTableKey &&
+        extra.length === 0 &&
+        changed.length === 0 &&
+        sourceSupportTable &&
+        (sourceSupportTable.sql || "").replace(/\\s+/g, " ").trim().toLowerCase() ===
+          supportTableSql.replace(/\\s+/g, " ").trim().toLowerCase() &&
+        Number(sourceSupportCount?.row_count || 0) === 0;
+      if (!onlyExpectedMissingTable) {
+        return json({
+          ok: false,
+          status: "target-schema-drift",
+          target: {
+            tables: existing.filter((row) => row.type === "table").length,
+            indexes: existing.filter((row) => row.type === "index").length
+          },
+          differences: { missing, extra, changed },
+          note: "No target changes were made. Only the single known, empty telegram_support_sessions table may be added automatically."
+        }, 409);
+      }
+      await client.execute(supportTableSql);
+      additiveRepair = true;
+    } else {
+      const statements = [
+        ...tables.map((row) => row.sql as string),
+        ...indexes.map((row) => row.sql as string)
+      ];
+      await client.batch(statements, "write");
     }
-
-    const statements = [
-      ...tables.map((row) => row.sql as string),
-      ...indexes.map((row) => row.sql as string)
-    ];
-
-    await client.batch(statements, "write");
 
     const created = await listSchema(client);
     const expected = new Map(sourceRows.map((row) => [`${row.type}:${row.name}`, row.sql]));
@@ -127,7 +157,7 @@ export const onRequestPost = async ({
         indexes: created.filter((row) => row.type === "index").length
       },
       differences: { missing, extra, changed },
-      recordsCopied: false,
+      recordsCopied: false,\n      additiveRepair,
       note: "Only DDL was applied. No application records were read or copied. D1 remains the active application database."
     });
   } catch {
