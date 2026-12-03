@@ -20,7 +20,9 @@ export const onRequestGet: PagesFunction<LaunchDraftEnv> = async (context) => wi
   catch { return json({ posts: null, updatedAt: row.updated_at }); }
 });
 
-export const onRequestPost: PagesFunction<LaunchDraftEnv> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<LaunchDraftEnv> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
   const gate = await requireOwner(request, env, db);
   if (gate.response) return gate.response;
   let body: { posts?: unknown };
