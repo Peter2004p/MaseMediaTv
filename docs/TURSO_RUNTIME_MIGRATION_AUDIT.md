@@ -169,6 +169,38 @@ A repository-wide recursive Git tree review identified the following scheduled e
 
 ### Inventory conclusion and remaining external verification
 
-The repository-level scheduled-job inventory now distinguishes the legacy AppDeploy polling job from the active Pages request handlers and the read-only GitHub Actions monitor. No separate Cloudflare Worker source or scheduled-event handler was found in the current branch tree. This does not prove that no separately configured Worker, AppDeploy scheduler, external automation, or third-party service exists outside the repository. Check Cloudflare account Worker/cron configuration and the legacy AppDeploy project configuration before declaring the external execution-surface audit complete.
+The repository-level scheduled-job inventory distinguishes the legacy AppDeploy polling job from the active Pages request handlers and the read-only GitHub Actions monitor. The branch tree does not contain the deployed Cloudflare Worker source files; a separate read-only inventory of the linked Cloudflare account identified the deployed Workers documented below. This does not prove that no separately configured AppDeploy scheduler, external automation, or third-party service exists outside the repository. Check Cloudflare account Worker/cron configuration and the legacy AppDeploy project configuration before declaring the external execution-surface audit complete.
 
 **Decision unchanged:** D1 remains production; `TURSO_RUNTIME_ENABLED` remains OFF. Do not activate the legacy polling job as a migration workaround, do not run it alongside the live Telegram webhook without verifying its effects, and do not cut over production based on this repository inventory alone.
+
+## Deployed Cloudflare Worker inventory — 2026-12-03
+
+A read-only inventory of the linked Cloudflare account found five Worker scripts. Their Cron Trigger schedules and binding metadata were inspected without changing scripts, bindings, or schedules.
+
+| Worker | Cron Trigger | Database binding | Migration classification |
+|---|---|---|---|
+| `masenet-telegram-promo-cron` | Every minute | None | Calls authenticated Pages dispatch routes; those routes select the request database |
+| `masenet-youtube-auto-reply` | Every 15 minutes | None | Calls the authenticated Pages auto-reply route; that route selects the request database |
+| `masenet-asian-discovery-preview` | Every 6 hours | D1 binding `DB` | Separate preview database; direct D1 SQL, not behind the Pages selector |
+| `masemediatv` | No Cron Trigger found | Not relevant to a scheduled DB job | No scheduled migration action identified |
+| `masetv-source` | No Cron Trigger found | Not relevant to a scheduled DB job | No scheduled migration action identified |
+
+### Telegram promotion scheduler
+
+The deployed `masenet-telegram-promo-cron` Worker has no database binding. Its scheduled handler sends authenticated HTTP POST requests to the Pages review, premiere, and Telegram-promotion dispatch endpoints. The review dispatch endpoint is explicitly retired and returns a no-op response. The premiere and promotion dispatch routes both use `withRouteDatabase()` and pass the selected database into their helper environment. Therefore, those route database operations follow the Pages `TURSO_RUNTIME_ENABLED` selector; the Worker itself does not need a D1-to-Turso adapter. Do not rotate or remove its secret binding as part of this audit.
+
+### YouTube auto-reply scheduler
+
+The deployed `masenet-youtube-auto-reply` Worker has no database binding. Every 15 minutes it calls the Pages `/api/social/youtube/auto-reply` endpoint using its configured scheduler authorization header. That Pages handler uses `withRouteDatabase()` and replaces the helper environment's `DB` with the selected request database before reading/writing social settings and comment-draft records. Its application SQL therefore follows the Pages selector. This workflow also performs external YouTube API actions; end-to-end testing must verify authorization, duplicate prevention, draft state, and publish/reconcile behavior against a disposable hosted Turso database before enabling the production flag.
+
+### Asian discovery preview Worker — separate D1 database
+
+The deployed `masenet-asian-discovery-preview` Worker has a six-hour Cron Trigger and a D1 binding named `DB`. The binding points to a D1 database named `masenet-asian-discovery-preview`; its database ID was checked internally and does **not** match the production Pages D1 database. The Worker runs direct D1 SQL against `asian_discovery_items`, `asian_discovery_runs`, and a local `titles` table. The repository's four checked-in SQL migrations do not define the two `asian_discovery_*` tables. Its scheduled discovery flow uses public Internet Archive and Wikimedia Commons endpoints and writes to its isolated preview database; it is not currently behind the Pages Turso selector and was not changed.
+
+Keep this preview Worker isolated. Before connecting it to production catalogue data or migrating its database, separately review its schema, data provenance, moderation/publishing behavior, and whether the preview is still wanted. Do not repoint its D1 binding to production or Turso as part of this adapter work.
+
+### Runtime migration conclusion
+
+The two schedulers that call production Pages endpoints inherit the Pages request-scoped selector through their target handlers. The Asian discovery preview is a separate D1-backed execution surface and remains outside the production catalogue migration boundary unless a future, explicit integration decision changes that. The legacy AppDeploy cron manifest remains a separate unresolved deployment-state check.
+
+**No Cloudflare Worker schedule, script, binding, or production database was modified during this inventory.** The D1 production default and `TURSO_RUNTIME_ENABLED=OFF` decision remain unchanged.
