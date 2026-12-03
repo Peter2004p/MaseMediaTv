@@ -3,6 +3,9 @@ import { json, requireOwner, type Env } from "../auth/_shared";
 type SchemaEnv = Env & {
   TURSO_URL?: string;
   TURSO_AUTH_TOKEN?: string;
+  MASENET_TEST_TURSO_URL?: string;
+  MASENET_TEST_TURSO_AUTH_TOKEN?: string;
+  MASENET_TEST_TURSO_RUNTIME_ENABLED?: string;
 };
 
 type SchemaRow = { type: string; name: string; sql: string | null };
@@ -91,8 +94,9 @@ export const onRequestPost = async ({
     }, 400);
   }
 
-  const url = env.TURSO_URL?.trim();
-  const authToken = env.TURSO_AUTH_TOKEN?.trim();
+  const testMode = env.MASENET_TEST_TURSO_RUNTIME_ENABLED === "true";
+  const url = (testMode ? env.MASENET_TEST_TURSO_URL : env.TURSO_URL)?.trim();
+  const authToken = (testMode ? env.MASENET_TEST_TURSO_AUTH_TOKEN : env.TURSO_AUTH_TOKEN)?.trim();
   if (!url || !authToken) {
     return json({ ok: false, status: "not-configured" }, 503);
   }
@@ -188,6 +192,7 @@ export const onRequestPost = async ({
       differences: { missing, extra, changed },
       recordsCopied: false,
       additiveRepair,
+      target: testMode ? "isolated-test-database" : "configured-turso-database",
       note: "Only DDL was applied. No application records were read or copied. D1 remains the active application database."
     });
   } catch {
