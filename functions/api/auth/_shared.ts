@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import type { TursoRuntimeEnv } from "../../_shared/turso-runtime.ts";
 export interface Env extends TursoRuntimeEnv { ADMIN_EMAIL?: string; }
 export type AuthDatabase = D1Database;
@@ -31,14 +32,15 @@ export async function ensureAdminRoles(env: Env, db: AuthDatabase = env.DB) {
   }
   return owner;
 }
-export async function currentAdmin(request: Request, env: Env, db: AuthDatabase = env.DB) {
+export async function currentAdmin(request: Request, env: Env, db?: AuthDatabase) {
+  if (!db) return withRouteDatabase(env, ({ db: selected }) => currentAdmin(request, env, selected));
   const token = cookie(request, "masetv_session");
   if (!token) return null;
   await ensureAdminRoles(env, db);
   return await db.prepare("SELECT a.id,a.email,r.role FROM admin_sessions s JOIN admins a ON a.id=s.admin_id JOIN admin_roles r ON lower(r.email)=lower(a.email) WHERE s.id_hash=? AND s.expires_at > datetime('now') AND lower(a.email)=lower(r.email)")
     .bind(await sha256(token)).first<{ id: string; email: string; role: AdminRole }>();
 }
-export async function requireAdmin(request: Request, env: Env, db: AuthDatabase = env.DB) {
+export async function requireAdmin(request: Request, env: Env, db?: AuthDatabase) {
   const admin = await currentAdmin(request, env, db);
   if (!admin) return { admin: null, response: json({ error: "Admin sign-in required" }, 401) };
   if (admin.role === "owner") return { admin, response: null };
@@ -51,7 +53,7 @@ export async function requireAdmin(request: Request, env: Env, db: AuthDatabase 
   if (!allowed) return { admin: null, response: json({ error: "This account is limited to Bulk URLs and Auto Bulk URLs. Ask the MaseNet owner for access to other admin tools." }, 403) };
   return { admin, response: null };
 }
-export async function requireOwner(request: Request, env: Env, db: AuthDatabase = env.DB) {
+export async function requireOwner(request: Request, env: Env, db?: AuthDatabase) {
   const gate = await requireAdmin(request, env, db);
   if (gate.response) return gate;
   if (gate.admin?.role !== "owner") return { admin: null, response: json({ error: "Only the MaseNet owner can manage administrator accounts." }, 403) };
