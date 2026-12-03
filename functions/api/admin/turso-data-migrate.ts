@@ -206,10 +206,13 @@ async function verifyMigration(env: MigrationEnv, client: ReturnType<typeof crea
   if (JSON.stringify(sourceTables) !== JSON.stringify(targetTables)) {
     return json({ ok: false, status: "verification-schema-mismatch", sourceTables: sourceTables.length, targetTables: targetTables.length, note: "No records were changed." }, 409);
   }
-  const sourceCounts = await Promise.all(sourceTables.map(async (table) => {
-    const result = await env.DB.prepare(`SELECT COUNT(*) AS row_count FROM ${quote(table)}`).first<{ row_count: number }>();
-    return { table, sourceRows: Number(result?.row_count ?? 0) };
-  }));
+  const sourceCounts: { table: string; sourceRows: number }[] = [];
+  for (let offset = 0; offset < sourceTables.length; offset += 3) {
+    const batch = sourceTables.slice(offset, offset + 3);
+    const sql = batch.map((table) => `SELECT '${table.replace(/'/g, "''")}' AS table_name, COUNT(*) AS row_count FROM ${quote(table)}`).join(" UNION ALL ");
+    const result = await env.DB.prepare(sql).all<{ table_name: string; row_count: number }>();
+    for (const row of result.results || []) sourceCounts.push({ table: String(row.table_name), sourceRows: Number(row.row_count) });
+  }
   const targetCounts: { table: string; targetRows: number }[] = [];
   for (let offset = 0; offset < targetTables.length; offset += 3) {
     const batch = targetTables.slice(offset, offset + 3);
