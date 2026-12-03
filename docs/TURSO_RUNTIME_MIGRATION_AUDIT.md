@@ -98,4 +98,24 @@ Consequently, migrating Google/Telegram session writers or `auth/me` without mig
 
 The route files inspected for this boundary are `functions/_middleware.ts`, `functions/api/auth/google.ts`, `functions/api/auth/google/callback.ts`, `functions/api/auth/logout.ts`, `functions/api/auth/me.ts`, `functions/api/auth/native/exchange.ts`, `functions/api/auth/telegram.ts`, and `functions/api/telegram/enter.ts`. Google callback and Telegram entry also depend on short-lived native codes and fresh membership/access verification, so these records must remain transactionally consistent with the resulting session.
 
-**Current decision:** keep every identity/session route and middleware on D1 until a single reviewed migration change covers the complete identity boundary and has integration coverage. The existing shared authorization helper's optional database parameter is preparation only; no identity route has opted into Turso.
+**Historical decision:** keep the identity boundary together; the earlier statement that no identity route had opted into Turso has been superseded by the implementation status below. The production flag nevertheless remains OFF until hosted integration and rollback testing pass.
+
+
+## Updated implementation status — 2026-12-03
+
+The earlier middleware blocker has now been addressed in the migration branch. The middleware and the Google/Telegram identity boundary use the shared request-scoped selector, including session creation, logout, native-code exchange, identity lookup, and Telegram access-review checks. The shared authorization helpers also use the selected runtime database when callers do not supply an explicit database.
+
+Additional route families have been moved behind the same opt-in selector: user profiles and library state; notifications and player preferences; catalogue and title interactions; premieres; analytics and health checks; Telegram webhook, membership, channel, Media Vault, stream-manager and campaign routes; admin Media Vault/transcoding operations; broadcasts, homepage/hero/theme settings; and YouTube/social integrations. Existing route helpers receive an environment whose DB binding is the selected request database, so nested helper calls use the same adapter rather than opening unrelated connections.
+
+The middleware now avoids creating a database client for ordinary non-API page requests when maintenance is off. API requests and maintenance-mode access still use the selected database for session and restriction checks.
+
+**Validation on the latest branch revision:** Cloudflare Pages build, Functions type-check, Turso adapter contract tests, and the Cloudflare migration frontend build/type-check/test workflow all passed. These are code-level checks; they do not prove hosted Turso behavior or full user-workflow correctness.
+
+**Still required before production cutover:**
+1. Finish an exhaustive inventory of every remaining D1 binding use, including scheduled/background jobs and helper modules, and explicitly classify routes that must stay on D1 during the migration.
+2. Test the complete migrated route set against a separate disposable hosted Turso database, including SQLite/D1 compatibility cases, batch writes, schema setup, and cleanup.
+3. Exercise sign-in, Telegram membership, admin roles, catalogue create/update/delete, media vault, downloads, user library, notifications, and bot workflows end to end on the disposable database.
+4. Compare source/target row counts and data integrity after representative writes; prove rollback to D1 without losing writes.
+5. Independently verify public production health and confirm all required Cloudflare bindings/secrets before proposing a production cutover.
+
+**Production decision:** D1 remains the production database and `TURSO_RUNTIME_ENABLED` remains OFF. The branch is still a draft and is not deployed to production. Do not enable the flag or merge this work until the hosted-database integration and rollback gates above pass.
