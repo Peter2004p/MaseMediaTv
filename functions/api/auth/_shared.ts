@@ -1,4 +1,5 @@
-export interface Env { DB: D1Database; ADMIN_EMAIL?: string; TURSO_URL?: string; TURSO_AUTH_TOKEN?: string; TURSO_RUNTIME_ENABLED?: string; }
+import type { TursoRuntimeEnv } from "../../_shared/turso-runtime.ts";
+export interface Env extends TursoRuntimeEnv { ADMIN_EMAIL?: string; }
 export type AuthDatabase = D1Database;
 export type AdminRole = "owner" | "bulk";
 export const ownerEmail = (env: Env) => (env.ADMIN_EMAIL || "pb5089780@gmail.com").trim().toLowerCase();
