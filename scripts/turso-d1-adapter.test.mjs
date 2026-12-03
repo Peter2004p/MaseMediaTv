@@ -56,7 +56,6 @@ test("first returns null for empty rows and supports a selected column", async (
   assert.equal(await db.prepare("SELECT COUNT(*) AS total").first("total"), 7);
 });
 
-
 test("first reads rows returned by INSERT RETURNING", async () => {
   const client = fakeClient({ executeResults: [result([{ id: 73 }], 1, 73n)] });
   const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
@@ -107,14 +106,12 @@ test("exec returns affected-row count and close closes the client", async () => 
   assert.equal(client.calls.closed, true);
 });
 
-
 test("bind normalizes booleans to SQLite integers", async () => {
   const client = fakeClient({ executeResults: [result([], 1)] });
   const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
   await db.prepare("UPDATE profiles SET is_kids=? WHERE id=?").bind(true, "p1").run();
   assert.deepEqual(client.calls.execute[0].args, [1, "p1"]);
 });
-
 
 test("bind accepts ArrayBuffer views and forwards their exact bytes", async () => {
   const client = fakeClient({ executeResults: [result([], 1)] });
@@ -136,7 +133,6 @@ test("client errors propagate to callers", async () => {
   const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
   await assert.rejects(db.prepare("SELECT 1").first(), /remote database unavailable/);
 });
-
 
 test("local libsql integration: RETURNING works and failed batches roll back", async () => {
   const db = TursoD1Adapter.connect(
@@ -199,7 +195,6 @@ test("route database selector creates and closes a request-scoped Turso client o
   assert.equal(client.calls.closed, true);
 });
 
-
 test("withRouteDatabase always closes a request-scoped client after operation failure", async () => {
   const client = fakeClient();
   const env = { DB: { marker: "d1" }, TURSO_RUNTIME_ENABLED: "true", TURSO_URL: "libsql://example", TURSO_AUTH_TOKEN: "token" };
@@ -221,35 +216,17 @@ test("withRouteDatabase returns the operation result and closes the client", asy
   assert.equal(client.calls.closed, true);
 });
 
-
-test("test-only Turso aliases take precedence only with the explicit test flag", () => {
-  const d1 = { marker: "d1" };
-  const client = fakeClient();
+test("schema-only test flags and credentials cannot redirect application routes", () => {
+  const d1 = { marker: "production-d1-binding" };
   const selected = createRouteDatabase({
     DB: d1,
     TURSO_RUNTIME_ENABLED: "false",
-    TURSO_URL: "libsql://production-placeholder",
-    TURSO_AUTH_TOKEN: "production-placeholder",
+    MASENET_TEST_SCHEMA_TARGET_ENABLED: "true",
     MASENET_TEST_TURSO_RUNTIME_ENABLED: "true",
     MASENET_TEST_TURSO_URL: "libsql://test-example",
     MASENET_TEST_TURSO_AUTH_TOKEN: "test-token"
-  }, (config) => {
-    assert.equal(config.url, "libsql://test-example");
-    assert.equal(config.authToken, "test-token");
-    return client;
   });
-  assert.equal(selected.source, "turso");
-  selected.close();
-  assert.equal(client.calls.closed, true);
-});
-
-test("test-only Turso aliases do not change the D1 default", () => {
-  const d1 = { marker: "d1" };
-  const selected = createRouteDatabase({
-    DB: d1,
-    MASENET_TEST_TURSO_URL: "libsql://test-example",
-    MASENET_TEST_TURSO_AUTH_TOKEN: "test-token"
-  });
-  assert.equal(selected.source, "d1");
   assert.equal(selected.db, d1);
+  assert.equal(selected.source, "d1");
+  assert.doesNotThrow(() => selected.close());
 });
