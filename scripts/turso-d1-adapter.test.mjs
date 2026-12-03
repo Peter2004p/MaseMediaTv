@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createClient as createLocalClient } from "@libsql/client";
 import { TursoD1Adapter } from "../functions/_shared/turso-d1-adapter.ts";
 
 function fakeClient({ executeResults = [], batchResults = [] } = {}) {
@@ -132,4 +133,29 @@ test("client errors propagate to callers", async () => {
   const client = fakeClient({ executeResults: [new Error("remote database unavailable")] });
   const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
   await assert.rejects(db.prepare("SELECT 1").first(), /remote database unavailable/);
+});
+
+
+test("local libsql integration: RETURNING works and failed batches roll back", async () => {
+  const db = TursoD1Adapter.connect(
+    { url: "file::memory:", authToken: "local-test-token" },
+    () => createLocalClient({ url: "file::memory:" })
+  );
+  try {
+    await db.exec("CREATE TABLE integration_items (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL UNIQUE)");
+    const inserted = await db.prepare("INSERT INTO integration_items(label) VALUES (?) RETURNING id")
+      .bind("first").first();
+    assert.equal(Number(inserted.id), 1);
+
+    await assert.rejects(
+      db.batch([
+        db.prepare("INSERT INTO integration_items(label) VALUES (?)").bind("second"),
+        db.prepare("INSERT INTO integration_items(label) VALUES (?)").bind("first")
+      ])
+    );
+    const rows = await db.prepare("SELECT label FROM integration_items ORDER BY id").all();
+    assert.deepEqual(rows.results.map(row => row.label), ["first"]);
+  } finally {
+    db.close();
+  }
 });
