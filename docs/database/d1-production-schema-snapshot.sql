@@ -265,6 +265,11 @@ CREATE TABLE telegram_support_requests (
     feedback TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+CREATE TABLE telegram_support_sessions (
+        chat_id TEXT PRIMARY KEY, category TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT(datetime('now'))
+      );
+
 CREATE TABLE telegram_verification_replays (
       init_hash TEXT PRIMARY KEY, expires_at TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
