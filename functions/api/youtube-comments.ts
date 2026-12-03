@@ -1,10 +1,11 @@
+import { withRouteDatabase } from "../_shared/turso-runtime.ts";
 import { Env, json, cookie, sha256, currentAdmin } from "./auth/_shared";
 
 type CommentsEnv = Env & { OPENAI_API_KEY?: string; OPENAI_MODEL?: string };
 const validVideoId = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9_-]{6,20}$/.test(value);
 
-async function authenticatedUser(request: Request, env: CommentsEnv): Promise<string | null> {
-  const admin = await currentAdmin(request, env);
+async function authenticatedUser(request: Request, env: CommentsEnv, db: D1Database): Promise<string | null> {
+  const admin = await currentAdmin(request, env, db);
   if (admin) return "admin:" + admin.id;
   const token = cookie(request, "masetv_user_session");
   if (!token) return null;
@@ -63,7 +64,9 @@ async function replyAsMaseNetAI(db: D1Database, env: CommentsEnv, videoId: strin
   }
 }
 
-export const onRequestGet: PagesFunction<CommentsEnv> = async ({request,env}) => {
+export const onRequestGet: PagesFunction<CommentsEnv> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
   try {
     await ensureTable(env.DB);
     const videoId = new URL(request.url).searchParams.get("videoId") || "";
@@ -76,12 +79,15 @@ export const onRequestGet: PagesFunction<CommentsEnv> = async ({request,env}) =>
   } catch {
     return json({error:"Comments are temporarily unavailable."},503);
   }
-};
+});
 
-export const onRequestPost: PagesFunction<CommentsEnv> = async ({request,env,waitUntil}) => {
+export const onRequestPost: PagesFunction<CommentsEnv> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const waitUntil = context.waitUntil;
   try {
     await ensureTable(env.DB);
-    const userId = await authenticatedUser(request,env);
+    const userId = await authenticatedUser(request,env,db);
     if (!userId) return json({error:"Sign in to comment with your MaseNet profile."},401);
     const raw = await request.text();
     if (raw.length > 5000) return json({error:"Comment request is too large."},413);
@@ -113,4 +119,4 @@ export const onRequestPost: PagesFunction<CommentsEnv> = async ({request,env,wai
   } catch {
     return json({error:"Your comment could not be posted. Please retry."},503);
   }
-};
+});

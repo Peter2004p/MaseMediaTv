@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { json, requireAdmin, type Env as AuthEnv } from "../auth/_shared";
 
 interface Env extends AuthEnv { VT_API_KEY?: string; }
@@ -5,8 +6,10 @@ type Episode = { id?: string; title?: string; streamUrl?: string; qualities?: { 
 const API = "https://videotranscode.cloud/api/v1/jobs";
 const PRESETS = new Set(["mp4_264_480p", "mp4_264_720p", "hls_abr_264_basic"]);
 
-export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
-  const auth = await requireAdmin(request, env);
+export const onRequestPost = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const auth = await requireAdmin(request, env, db);
   if (auth.response) return auth.response;
   if (!env.VT_API_KEY) return json({ error: "Video conversion is not configured. Add the VT_API_KEY secret to this Cloudflare Pages project." }, 503);
   let input: { episodeId?: string; preset?: string; sourceUrl?: string };
@@ -46,10 +49,12 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
   const body = await upstream.json().catch(() => ({})) as Record<string, unknown>;
   if (!upstream.ok) return json({ error: typeof body.message === "string" ? body.message : "Conversion service rejected the job.", providerStatus: upstream.status }, upstream.status === 429 ? 429 : 502);
   return json({ ok: true, job: body, note: "Conversion is asynchronous. Poll GET /api/admin/transcode?jobId=<job id> to check status. Free-tier jobs are limited to 10 minutes and 10 jobs per month." }, 202);
-};
+});
 
-export const onRequestGet = async ({ request, env }: { request: Request; env: Env }) => {
-  const auth = await requireAdmin(request, env);
+export const onRequestGet = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const auth = await requireAdmin(request, env, db);
   if (auth.response) return auth.response;
   if (!env.VT_API_KEY) return json({ error: "Video conversion is not configured. Add the VT_API_KEY secret to this Cloudflare Pages project." }, 503);
   const jobId = new URL(request.url).searchParams.get("jobId") || "";
@@ -61,4 +66,4 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: En
   const body = await upstream.json().catch(() => ({})) as Record<string, unknown>;
   if (!upstream.ok) return json({ error: typeof body.message === "string" ? body.message : "Could not read conversion job.", providerStatus: upstream.status }, upstream.status === 429 ? 429 : 502);
   return json({ ok: true, job: body });
-};
+});

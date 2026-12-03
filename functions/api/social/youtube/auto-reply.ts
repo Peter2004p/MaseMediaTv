@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../../_shared/turso-runtime.ts";
 import { Env, json, currentAdmin } from "../../auth/_shared";
 
 type AutoEnv = Env & {
@@ -91,9 +92,11 @@ async function makeReply(env: AutoEnv, comment: string, author: string, videoTit
   throw new Error(errors.join(" | ") || "No AI provider configured. configure at least one AI provider.");
 }
 
-export const onRequestPost: PagesFunction<AutoEnv> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<AutoEnv> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
   try {
-    const admin = await currentAdmin(request, env);
+    const admin = await currentAdmin(request, env, db);
     let schedulerAuthorized = false;
     const schedulerSecret = request.headers.get("x-masenet-auto-reply") || "";
     if (schedulerSecret) {
@@ -220,4 +223,4 @@ export const onRequestPost: PagesFunction<AutoEnv> = async ({ request, env }) =>
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : "Automatic YouTube replies failed." }, 500);
   }
-};
+});

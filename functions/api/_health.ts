@@ -1,5 +1,6 @@
-interface Env {
-  DB?: D1Database;
+import { withRouteDatabase } from "../_shared/turso-runtime.ts";
+import type { TursoRuntimeEnv } from "../_shared/turso-runtime.ts";
+interface Env extends TursoRuntimeEnv {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   TELEGRAM_BOT_TOKEN?: string;
@@ -9,7 +10,8 @@ interface Env {
   OPENAI_API_KEY?: string;
 }
 
-export const onRequestGet = async ({ env }: { env: Env }) => {
+export const onRequestGet = async (context: { env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
+  const env = { ...context.env, DB: db };
   let catalogueCount: number | null = null;
   let databaseReady = false;
   try {
@@ -49,4 +51,4 @@ export const onRequestGet = async ({ env }: { env: Env }) => {
       ? "Core service bindings are present. Complete admin, upload, Telegram, and playback end-to-end tests before cutover."
       : "One or more required service bindings or catalogue data are not ready. This endpoint checks runtime bindings only; it does not certify every user workflow."
   }, { headers: { "Cache-Control": "no-store" } });
-};
+});

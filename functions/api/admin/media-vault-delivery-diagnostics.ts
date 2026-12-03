@@ -1,9 +1,12 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { json, requireOwner, type Env as AuthEnv } from "../auth/_shared";
 
 interface Env extends AuthEnv {}
 
-export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  const gate = await requireOwner(request, env);
+export const onRequestGet: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireOwner(request, env, db);
   if (gate.response) return gate.response;
   try {
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
@@ -23,4 +26,4 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     console.error("MaseNet download diagnostics read failed:", error instanceof Error ? error.message : "unknown error");
     return json({ ok: false, error: "Download diagnostics are temporarily unavailable." }, 503);
   }
-};
+});

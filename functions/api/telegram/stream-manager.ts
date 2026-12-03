@@ -1,8 +1,9 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
+import type { TursoRuntimeEnv } from "../../_shared/turso-runtime.ts";
 import { json } from "../auth/_shared";
 import { sendTelegramTitleNotifications } from "../_telegram-notifications";
 
-interface Env {
-  DB: D1Database;
+interface Env extends TursoRuntimeEnv {
   MASE_STREAM_BOT_TOKEN?: string;
   MASE_STREAM_BOT_WEBHOOK_SECRET?: string;
   ADMIN_TELEGRAM_CHAT_ID?: string;
@@ -350,7 +351,9 @@ const applyPending = async (env: Env, pendingId: string) => {
   }
 };
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env: Env = { ...context.env, DB: db };
   const token = String(env.MASE_STREAM_BOT_TOKEN || "").trim();
   const secret = String(env.MASE_STREAM_BOT_WEBHOOK_SECRET || "").trim();
   const adminId = String(env.ADMIN_TELEGRAM_CHAT_ID || "").trim();
@@ -442,4 +445,4 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       + "\n\nNo catalogue change was made. Please check this title in the Admin Library.";
   await telegram(env, "sendMessage", { chat_id: adminId, text, disable_web_page_preview: true });
   return json({ ok: true, parsed: true, automaticallyApplied: result.ok, pendingId: id });
-};
+});

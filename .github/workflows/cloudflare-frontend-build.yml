@@ -15,3 +15,4 @@ jobs:
       - run: npm install
       - run: npm run build
       - run: npm run typecheck:functions
+      - run: npm run test:turso-adapter

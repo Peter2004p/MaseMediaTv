@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../../_shared/turso-runtime.ts";
 interface Env {
   DB: D1Database;
   TELEGRAM_BOT_TOKEN?: string;
@@ -206,7 +207,9 @@ ${title} 👀 What do you think? Share your opinion below. #MaseNet #Movies #Dra
   } catch { return fallback; }
 }
 
-export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
+export const onRequestPost = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
   // Accept either configured name so the scheduled Worker and Pages function
   // can share the same bearer secret without depending on two differently named bindings.
   const expectedSecrets = [env.PROMO_CRON_SECRET, env.TELEGRAM_PROMO_CRON_SECRET]
@@ -608,4 +611,4 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
     geminiConfigured: !!env.GEMINI_API_KEY,
     results: results.filter(item => item.ok).map(item => ({ ok: true })).concat(failureItems.map(item => ({ ok: false, category: item.category, reason: item.description })))
   });
-};
+});

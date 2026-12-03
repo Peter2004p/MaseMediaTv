@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { Env, json, requireAdmin } from "../auth/_shared";
 import { notifyMatchingMissingTitleRequests } from "../../_telegram-missing-requests";
 const validateExternalEpisodeLinks = (episodes: unknown, requestUrl: string): string | null => {
@@ -28,7 +29,8 @@ const normalizeTitleType = (...values: unknown[]): "Movie" | "Drama" => {
   }
   return "Movie";
 };
-export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
+export const onRequestGet: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const env = { ...context.env, DB: db };
   const rows = await env.DB.prepare("SELECT id,name,kind,metadata_json,created_at FROM titles ORDER BY created_at DESC").all<StoredTitle>();
   const titles = (rows.results || []).map((row) => {
     let metadata: Record<string, unknown> = {};
@@ -84,9 +86,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
     for (const field of ["description","posterUrl","posterPath","trailerUrl","year"]) if (!current[field] && title[field]) current[field] = title[field];
   }
   return Response.json({ titles: [...standaloneMovies, ...grouped.values()] }, { headers: { "Cache-Control": "public, max-age=20, s-maxage=30, stale-while-revalidate=120" } });
-};
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  const gate = await requireAdmin(request, env); if (gate.response) return gate.response;
+});
+export const onRequestPost: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireAdmin(request, env, db); if (gate.response) return gate.response;
   const body = await request.json() as Record<string, unknown>;
   const sourceError = validateExternalEpisodeLinks(body.episodes, request.url);
   if (sourceError) return json({ error: sourceError }, 400);
@@ -166,4 +170,4 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     } catch { telegramNotifications.failed++; }
   }
   return json({ title, telegramNotifications, missingTitleNotifications }, 201);
-};
+});

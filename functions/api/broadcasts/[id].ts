@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { Env, json, requireAdmin } from "../auth/_shared";
 
 const META = "[[MASETNET_BROADCAST_META]]";
@@ -15,8 +16,11 @@ function unpack(raw: string, title: string) {
   const divider = rest.indexOf("\\\\n");
   return { meta: {}, description: divider >= 0 ? rest.slice(divider + 3) : "", heading: divider >= 0 ? rest.slice(0, divider) : title };
 }
-export const onRequest: PagesFunction<Env> = async ({ request, env, params }) => {
-  const gate = await requireAdmin(request, env);
+export const onRequest: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const params = context.params;
+  const gate = await requireAdmin(request, env, db);
   if (gate.response) return gate.response;
   const id = String(params.id || "");
   if (!id || id.length > 200) return json({ error: "Invalid broadcast ID." }, 400);
@@ -55,4 +59,4 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, params }) =>
     .bind(title, stored, mediaUrl, destination, expiresAt, id).run();
   const post = { id, title, heading, description, caption: description, mediaType: metadata.mediaType, mediaUrl, destination, expiresAt, createdAt: existing.created_at, billboardStyle: metadata.billboardStyle, billboardTheme: metadata.billboardTheme, billboardSize: metadata.billboardSize, billboardShape: metadata.billboardShape, billboardAnimation: metadata.billboardAnimation, buttonLabel: metadata.buttonLabel, buttonUrl: metadata.buttonUrl, bubbleMessage: metadata.bubbleMessage };
   return json({ success: true, post });
-};
+});

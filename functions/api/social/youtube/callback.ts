@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../../_shared/turso-runtime.ts";
 import { Env, json, currentAdmin } from "../../auth/_shared";
 
 type SocialEnv = Env & { YOUTUBE_CLIENT_ID?: string; YOUTUBE_CLIENT_SECRET?: string; YOUTUBE_TOKEN_ENCRYPTION_KEY?: string };
@@ -5,7 +6,9 @@ const hash = async (value: string) => {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return [...new Uint8Array(bytes)].map(x => x.toString(16).padStart(2,"0")).join("");
 };
-export const onRequestGet: PagesFunction<SocialEnv> = async ({ request, env }) => {
+export const onRequestGet: PagesFunction<SocialEnv> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
   const url = new URL(request.url);
   const code = url.searchParams.get("code"), state = url.searchParams.get("state");
   const cookie = request.headers.get("Cookie") || "";
@@ -22,7 +25,7 @@ export const onRequestGet: PagesFunction<SocialEnv> = async ({ request, env }) =
   try {
   if (url.searchParams.has("error")) return fail("Google authorization was cancelled or denied.");
   if (!code || !state || !cookieState || state !== cookieState) return fail("The YouTube connection session expired. Start again from MaseNet.");
-  const admin = await currentAdmin(request, env);
+  const admin = await currentAdmin(request, env, db);
   if (!admin || admin.role !== "owner") return fail("Your MaseNet owner session expired. Sign in again.");
   const stateRow = await env.DB.prepare("SELECT admin_id FROM social_oauth_states WHERE state_hash=? AND provider='youtube' AND expires_at>datetime('now')").bind(await hash(state)).first<{admin_id:string}>();
   if (!stateRow || stateRow.admin_id !== admin.id) return fail("The YouTube authorization could not be verified. Start again.");
@@ -71,4 +74,4 @@ export const onRequestGet: PagesFunction<SocialEnv> = async ({ request, env }) =
   } catch {
     return fail("MaseNet encountered a server error while saving the YouTube connection. Check the Cloudflare Pages function logs.");
   }
-};
+});

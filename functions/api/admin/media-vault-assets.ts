@@ -1,17 +1,22 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { json, requireOwner, type Env as AuthEnv } from "../auth/_shared";
 import { sendTelegramTitleNotifications } from "../_telegram-notifications";
 interface Env extends AuthEnv {}
 
-export const onRequestGet: PagesFunction<Env> = async ({request,env}) => {
-  const gate=await requireOwner(request,env); if(gate.response) return gate.response;
+export const onRequestGet: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate=await requireOwner(request,env,db); if(gate.response) return gate.response;
   const rows=await env.DB.prepare(
     "SELECT id,title_id,title,media_kind,release_year,season,episode,episode_title,quality,codec,language,file_name,file_size,status,rights_confirmed,created_at FROM telegram_media_assets ORDER BY created_at DESC"
   ).all();
   return json({ok:true,assets:rows.results||[]});
-};
+});
 
-export const onRequestPost: PagesFunction<Env> = async ({request,env}) => {
-  const gate=await requireOwner(request,env); if(gate.response) return gate.response;
+export const onRequestPost: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate=await requireOwner(request,env,db); if(gate.response) return gate.response;
   if(request.headers.get("Origin")!==new URL(request.url).origin) return json({ok:false,error:"Same-origin confirmation is required."},403);
   let body:{assetId?:string;assetIds?:string[];titleId?:string;confirmDistributionRights?:boolean};
   try{body=await request.json() as typeof body;}catch{return json({ok:false,error:"Invalid request."},400);}
@@ -74,4 +79,4 @@ export const onRequestPost: PagesFunction<Env> = async ({request,env}) => {
     );
   }
   return json({ok:true,published:true,publishedCount:assets.length,assetIds:ids,titleId,titleName:title.name,episodeNotifications});
-};
+});

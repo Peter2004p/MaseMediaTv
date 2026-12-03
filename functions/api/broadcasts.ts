@@ -1,5 +1,7 @@
+import { withRouteDatabase } from "../_shared/turso-runtime.ts";
 import { Env, json, requireAdmin } from "./auth/_shared";
-export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
+export const onRequestGet: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const env = { ...context.env, DB: db };
   const rows = await env.DB.prepare("SELECT id,title,description,media_url,target,expires_at,created_at FROM broadcasts ORDER BY created_at DESC, rowid DESC").all<Record<string,unknown>>();
   const posts = (rows.results || []).map(r => {
     const raw=String(r.description||""); let meta:Record<string,unknown>={}; let description=raw; let heading=String(r.title||"");
@@ -10,9 +12,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
     return {id:r.id,title:r.title,heading,description,caption:description,mediaType:(meta.mediaType as string)||(/\.(mp4|webm|mov)(\?|$)/i.test(mediaUrl)?"video":/\.gif(\?|$)/i.test(mediaUrl)?"gif":"image"),mediaUrl,destination:r.target,expiresAt:r.expires_at,createdAt:r.created_at,billboardStyle:meta.billboardStyle,billboardTheme:meta.billboardTheme,billboardSize:meta.billboardSize,billboardShape:meta.billboardShape,billboardAnimation:meta.billboardAnimation,buttonLabel:meta.buttonLabel,buttonUrl:meta.buttonUrl,bubbleMessage:meta.bubbleMessage};
   });
   return json({ posts });
-};
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  const gate = await requireAdmin(request, env); if (gate.response) return gate.response;
+});
+export const onRequestPost: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireAdmin(request, env, db); if (gate.response) return gate.response;
   const body = await request.json() as Record<string,unknown>;
   const id = crypto.randomUUID(), title = typeof body.title === "string" ? body.title.trim() : "";
   const plainDescription = typeof body.caption === "string" ? body.caption : typeof body.description === "string" ? body.description : "";
@@ -87,4 +91,4 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
   }
   return json({ post:{id,title,heading,description:plainDescription,mediaType:body.mediaType === "video" || /\.(mp4|webm|mov)(\?|$)/i.test(mediaUrl) ? "video" : body.mediaType === "gif" || /\.gif(\?|$)/i.test(mediaUrl) ? "gif" : "image",mediaUrl,caption:plainDescription,destination:target,expiresAt,createdAt:new Date().toISOString(),billboardStyle:metadata.billboardStyle,billboardTheme:metadata.billboardTheme,billboardSize:metadata.billboardSize,billboardShape:metadata.billboardShape,billboardAnimation:metadata.billboardAnimation,buttonLabel:metadata.buttonLabel,buttonUrl:metadata.buttonUrl,bubbleMessage:metadata.bubbleMessage} , telegram },201);
-};
+});

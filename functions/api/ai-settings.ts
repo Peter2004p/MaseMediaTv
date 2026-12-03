@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../_shared/turso-runtime.ts";
 import { json, requireAdmin } from "./auth/_shared";
 interface Env { DB: D1Database; ADMIN_EMAIL?: string; }
 type Appearance = { style:string; panelSize:string; buttonSize:string; avatar:string; motion:string; shape:string; effect:string };
@@ -8,7 +9,8 @@ const allowed: Record<string,string[]> = {
  avatar:["spark","robot","cat","panda","moon","bubble"], motion:["float","orbit","pulse","still"],
  shape:["glass","orb","cloud","star"], effect:["bubbles","sparkles","none"]
 };
-export const onRequestGet = async ({ env }: { env: Env }) => {
+export const onRequestGet = async (context: { env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
+  const env = { ...context.env, DB: db };
   const rows = await env.DB.prepare("SELECT key,value_json FROM site_settings WHERE key IN ('ai_instructions','ai_appearance')").all<{key:string;value_json:string}>();
   let instructions = ""; let appearance = {...defaults};
   for (const row of rows.results || []) {
@@ -21,9 +23,11 @@ export const onRequestGet = async ({ env }: { env: Env }) => {
     } catch {}
   }
   return json({ instructions, settings: appearance });
-};
-export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
-  const auth = await requireAdmin(request, env); if (auth.response) return auth.response;
+});
+export const onRequestPost = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const auth = await requireAdmin(request, env, db); if (auth.response) return auth.response;
   const body = await request.json().catch(() => ({})) as { instructions?: unknown; settings?: Partial<Appearance> };
   if (body.instructions !== undefined) {
     const instructions = String(body.instructions || "").slice(0, 8000);
@@ -44,4 +48,4 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
   const row = await env.DB.prepare("SELECT value_json FROM site_settings WHERE key='ai_instructions'").first<{value_json:string}>();
   let instructions = ""; try { instructions = row ? String(JSON.parse(row.value_json).instructions || "") : ""; } catch {}
   return json({ ok:true, instructions });
-};
+});

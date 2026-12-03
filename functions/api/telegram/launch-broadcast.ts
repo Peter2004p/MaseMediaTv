@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { Env, json, requireOwner } from "../auth/_shared";
 
 type LaunchEnv = Env & {
@@ -34,8 +35,10 @@ async function telegramCall(token: string, method: string, payload: Record<strin
   return data;
 }
 
-export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) => {
-  const gate = await requireOwner(request, env);
+export const onRequestPost: PagesFunction<LaunchEnv> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireOwner(request, env, db);
   if (gate.response) return gate.response;
   const token = String(env.TELEGRAM_BOT_TOKEN || "").trim();
   if (!token) return json({ error: "TELEGRAM_BOT_TOKEN is not configured." }, 503);
@@ -190,10 +193,12 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
     channels: channelReports,
     note: "The first post is pinned separately in each destination when the bot has the required channel edit/pin permission. Re-running this campaign skips posts already delivered."
   });
-};
+});
 
-export const onRequestGet: PagesFunction<LaunchEnv> = async ({ request, env }) => {
-  const gate = await requireOwner(request, env);
+export const onRequestGet: PagesFunction<LaunchEnv> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireOwner(request, env, db);
   if (gate.response) return gate.response;
   return json({ service: "MaseNet Telegram launch broadcast", requiredPosts: 4, requiredSecrets: ["TELEGRAM_BOT_TOKEN"], destinations: "active registered channels and official MaseMediaTv/MoonDramaC channels" });
-};
+});

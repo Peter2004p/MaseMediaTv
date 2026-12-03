@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { Env, json, requireAdmin } from "../auth/_shared";
 import { sendTelegramTitleNotifications } from "../_telegram-notifications";
 import { notifyMatchingMissingTitleRequests } from "../../_telegram-missing-requests";
@@ -25,8 +26,11 @@ const normalizeKind = (value: unknown) => {
   const type = String(value ?? "").trim().toLowerCase().replace(/[_-]+/g, " ");
   return ["drama", "dramas", "series", "tv series", "tv show", "show", "episode"].includes(type) ? "drama" : "movie";
 };
-export const onRequestPut: PagesFunction<Env> = async ({ request, env, params }) => {
-  const gate = await requireAdmin(request, env); if (gate.response) return gate.response;
+export const onRequestPut: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const params = context.params;
+  const gate = await requireAdmin(request, env, db); if (gate.response) return gate.response;
   const requestedId = String(params.id || "");
   const body = await request.json() as Record<string, unknown>;
   const sourceError = body.action === "updateEpisode"
@@ -156,9 +160,12 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env, params })
   );
   const missingTitleNotifications = await notifyMatchingMissingTitleRequests(env, String(title.name));
   return json({ title, telegramNotifications, missingTitleNotifications });
-};
-export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
-  const gate = await requireAdmin(request, env); if (gate.response) return gate.response;
+});
+export const onRequestDelete: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const params = context.params;
+  const gate = await requireAdmin(request, env, db); if (gate.response) return gate.response;
   const id = String(params.id || "");
   const url = new URL(request.url);
   if (url.searchParams.get("action") === "deleteEpisode") {
@@ -230,4 +237,4 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   const statements = matchingIds.map(recordId => env.DB.prepare("DELETE FROM titles WHERE id=?").bind(recordId));
   await env.DB.batch(statements);
   return json({ ok: true, deletedRecords: matchingIds.length, title: name });
-};
+});

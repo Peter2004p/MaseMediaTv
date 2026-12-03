@@ -1,6 +1,8 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
+import type { TursoRuntimeEnv } from "../../_shared/turso-runtime.ts";
 import { json } from "../auth/_shared";
 
-interface Env { DB: D1Database; TELEGRAM_BOT_TOKEN?: string; ADMIN_TELEGRAM_CHAT_ID?: string; }
+interface Env extends TursoRuntimeEnv { TELEGRAM_BOT_TOKEN?: string; ADMIN_TELEGRAM_CHAT_ID?: string; }
 
 async function recordDownloadFailure(env: Env, stage: string, assetId: string, error: unknown) {
   const detail = (error instanceof Error ? error.message : String(error || "Unknown failure"))
@@ -37,7 +39,7 @@ async function recordDownloadFailure(env: Env, stage: string, assetId: string, e
   }
 }
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => withRouteDatabase(env, async ({ db }) => {
   const origin = request.headers.get("Origin");
   if (origin !== new URL(request.url).origin) return json({ ok: false, error: "Same-origin requests are required." }, 403);
   let body: { assetId?: string };
@@ -46,7 +48,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const assetId = String(body.assetId || "").trim();
   if (!/^[0-9a-f-]{36}$/i.test(assetId)) return json({ ok: false, error: "Invalid media selection." }, 400);
   try {
-    const asset = await env.DB.prepare(
+    const asset = await db.prepare(
       "SELECT id FROM telegram_media_assets WHERE id=? AND status='published' AND rights_confirmed=1"
     ).bind(assetId).first<{ id: string }>();
     if (!asset) return json({ ok: false, error: "This media is not currently available." }, 404);
@@ -61,7 +63,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     });
   } catch (error) {
     console.error("MaseNet permanent download link preparation failed:", error instanceof Error ? error.message : "unknown error");
-    await recordDownloadFailure(env, "permanent_link_prepare", assetId, error);
+    await recordDownloadFailure({ ...env, DB: db }, "permanent_link_prepare", assetId, error);
     return json({ ok: false, error: "MaseNet could not prepare this download. Please try again shortly.", code: "DOWNLOAD_PREPARE_FAILED" }, 503);
   }
-};
+});

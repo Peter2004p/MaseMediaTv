@@ -3,6 +3,10 @@ import { json, requireOwner, type Env } from "../auth/_shared";
 type SchemaEnv = Env & {
   TURSO_URL?: string;
   TURSO_AUTH_TOKEN?: string;
+  MASENET_TEST_TURSO_URL?: string;
+  MASENET_TEST_TURSO_AUTH_TOKEN?: string;
+  MASENET_TEST_TURSO_RUNTIME_ENABLED?: string;
+  MASENET_TEST_SCHEMA_TARGET_ENABLED?: string;
 };
 
 type SchemaRow = { type: string; name: string; sql: string | null };
@@ -91,10 +95,33 @@ export const onRequestPost = async ({
     }, 400);
   }
 
-  const url = env.TURSO_URL?.trim();
-  const authToken = env.TURSO_AUTH_TOKEN?.trim();
+  // This endpoint is deliberately restricted to the isolated test database.
+  // It must never fall back to the populated production Turso credentials.
+  const testMode = env.MASENET_TEST_SCHEMA_TARGET_ENABLED === "true";
+  if (!testMode) {
+    return json({
+      ok: false,
+      status: "test-schema-target-not-enabled",
+      note: "No database was contacted. Enable only the schema-specific test-target setting before using this operation."
+    }, 403);
+  }
+  const url = env.MASENET_TEST_TURSO_URL?.trim();
+  const authToken = env.MASENET_TEST_TURSO_AUTH_TOKEN?.trim();
   if (!url || !authToken) {
-    return json({ ok: false, status: "not-configured" }, 503);
+    return json({ ok: false, status: "test-target-not-configured" }, 503);
+  }
+  let targetHost = "";
+  try {
+    targetHost = new URL(url).hostname.toLowerCase();
+  } catch {
+    return json({ ok: false, status: "test-target-url-invalid" }, 503);
+  }
+  if (!targetHost.includes("masenet-test")) {
+    return json({
+      ok: false,
+      status: "test-target-host-rejected",
+      note: "The configured test URL does not identify the isolated masenet-test database. No connection was opened."
+    }, 403);
   }
 
   let client: any = null;
@@ -182,6 +209,7 @@ export const onRequestPost = async ({
       status: missing.length || extra.length || changed.length ? "verification-failed" : "schema-created",
       source: { tables: tables.length, indexes: indexes.length },
       target: {
+        name: testMode ? "isolated-test-database" : "configured-turso-database",
         tables: created.filter((row) => row.type === "table").length,
         indexes: created.filter((row) => row.type === "index").length
       },

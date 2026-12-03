@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { json, requireAdmin } from "../auth/_shared";
 interface Env {
   DB: D1Database;
@@ -10,8 +11,10 @@ interface Env {
 // deployment-specific preview hostname.
 const CANONICAL_SITE_ORIGIN = "https://masetv-cloudflare-migration.pages.dev";
 
-export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
-  const gate = await requireAdmin(request, env);
+export const onRequestPost = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireAdmin(request, env, db);
   if (gate.response) return gate.response;
   if (!env.TELEGRAM_BOT_TOKEN) {
     return json({ error: "Add TELEGRAM_BOT_TOKEN as a Cloudflare Pages secret first." }, 503);
@@ -41,4 +44,4 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
   ).bind(JSON.stringify({ url: webhookUrl, configured: true, verified: true })).run();
 
   return json({ ok: true, webhookUrl, description: data.description || "Webhook registered and verified" });
-};
+});

@@ -1,8 +1,9 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
+import type { TursoRuntimeEnv } from "../../_shared/turso-runtime.ts";
 import { indexTelegramChannelPost, searchPublicTelegramChannel } from "../_telegram-channel";
 import { MASENET_CURRENT_PRODUCT_KNOWLEDGE } from "../../_masenet-ai-knowledge";
 import { generateMaseNetFallback } from "../../_masenet-ai-providers";
-interface Env {
-  DB: D1Database;
+interface Env extends TursoRuntimeEnv {
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
   MASE_STREAM_BOT_TOKEN?: string;
@@ -863,7 +864,9 @@ async function handleVerificationCallback(env: Env, callback: any) {
   return json({ ok: true, membership: result.membership, accessGranted: result.allowed });
 }
 
-const handleTelegramWebhook: PagesFunction<Env> = async ({ request, env }) => {
+const handleTelegramWebhook: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env: Env = { ...context.env, DB: db };
   const botToken = telegramBotToken(env);
   const webhookSecret = telegramWebhookSecret(env);
   if (!botToken || !webhookSecret) return json({ error: "Telegram webhook secrets are not configured." }, 503);
@@ -1253,7 +1256,7 @@ const handleTelegramWebhook: PagesFunction<Env> = async ({ request, env }) => {
     catch { return json({ ok: false }, 502); }
   }
   return json({ ok: true });
-};
+});
 export const onRequestGet: PagesFunction<Env> = async () => json({ service: "MaseNet Telegram webhook", configured: true, method: "POST" });
 
 // Keep Telegram's retry semantics for transient failures, but make otherwise

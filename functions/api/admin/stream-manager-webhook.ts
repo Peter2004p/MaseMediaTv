@@ -1,21 +1,26 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { json, requireOwner, type Env as AuthEnv } from "../auth/_shared";
 import { loadMediaVaultConfig } from "./_media-vault-config";
 
 interface Env extends AuthEnv { MASE_STREAM_BOT_WEBHOOK_SECRET?: string; }
 
-export const onRequestGet = async ({ request, env }: { request: Request; env: Env }) => {
-  const gate = await requireOwner(request, env);
+export const onRequestGet = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireOwner(request, env, db);
   if (gate.response) return gate.response;
   const origin = new URL(request.url).origin;
   const webhookUrl = new URL("/api/telegram/media-vault", origin).toString();
   const html = `<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect MaseNet Media Vault</title><body style="font:16px system-ui;max-width:560px;margin:48px auto;padding:20px;background:#10131b;color:#f5f6fa"><h2>Connect MaseNet Media Vault</h2><p>This registers <b>@MaseNetStreamManagerBot</b> to receive your uploaded video and document files, copy them into the private Telegram vault, and stage them for your approval. It does not publish files automatically and does not change @MaseTv_Bot.</p><p style="overflow-wrap:anywhere;color:#aab4c8">${webhookUrl}</p><form method="post"><button style="padding:14px 20px;border:0;border-radius:12px;background:#5b7cfa;color:white;font-weight:700;font-size:16px">Register Media Vault upload webhook</button></form><p style="color:#aab4c8;font-size:13px">Uses the encrypted manager-bot credentials already saved in MaseNet. No token needs to be entered here.</p></body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" } });
-};
+});
 
-export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
+export const onRequestPost = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
   let stage = "owner_authentication";
   try {
-    const gate = await requireOwner(request, env);
+    const gate = await requireOwner(request, env, db);
     if (gate.response) return gate.response;
     stage = "origin_check";
     const origin = request.headers.get("Origin");
@@ -68,4 +73,4 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
     console.error("MaseNet Media Vault webhook registration failed", { stage, message: safeMessage });
     return json({ ok: false, error: "Webhook registration failed safely.", stage }, 500);
   }
-};
+});

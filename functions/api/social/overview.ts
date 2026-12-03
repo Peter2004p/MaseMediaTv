@@ -1,7 +1,10 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { Env, json, currentAdmin } from "../auth/_shared";
 
-export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  const admin = await currentAdmin(request, env);
+export const onRequestGet: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const admin = await currentAdmin(request, env, db);
   if (!admin || admin.role !== "owner") {
     return json({ error: "Only the MaseNet owner can view social connections." }, 403);
   }
@@ -107,4 +110,4 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     );
     return json({ error: "Social activity is temporarily unavailable. Please refresh shortly." }, 503);
   }
-};
+});
