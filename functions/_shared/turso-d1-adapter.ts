@@ -96,11 +96,11 @@ export class TursoPreparedStatement {
 export class TursoD1Adapter {
   private constructor(private readonly client: ReturnType<typeof createClient>) {}
 
-  static connect(config: TursoDatabaseConfig): TursoD1Adapter {
+  static connect(config: TursoDatabaseConfig, clientFactory: typeof createClient = createClient): TursoD1Adapter {
     if (!config.url.trim() || !config.authToken.trim()) {
       throw new Error("Turso URL and authentication token are required.");
     }
-    return new TursoD1Adapter(createClient({
+    return new TursoD1Adapter(clientFactory({
       url: config.url.trim(),
       authToken: config.authToken.trim()
     }));
