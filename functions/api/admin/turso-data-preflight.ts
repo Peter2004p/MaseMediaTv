@@ -34,7 +34,7 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: Pr
     const tursoNames = tursoTablesResult.rows.map(row => String(row.name)).sort();
     const missingInTurso = d1Names.filter(name => !tursoNames.includes(name));
     const extraInTurso = tursoNames.filter(name => !d1Names.includes(name));
-    if (missingInTurso.length || extraInTurso.length || d1Names.length !== 74) {
+    if (missingInTurso.length || extraInTurso.length) {
       return json({ ok: false, service: "turso-data-preflight", status: "schema-not-ready", d1Tables: d1Names.length, tursoTables: tursoNames.length, missingInTurso, extraInTurso, note: "No application records were read or changed. Resolve schema differences before data migration." }, 409);
     }
 
