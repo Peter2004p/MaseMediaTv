@@ -171,41 +171,39 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
   if (!token) return next();
 
   try {
+    // The review table is initialized before the joined lookup. This keeps
+    // the authenticated-session and review-state check to one row-reading query.
+    await db.prepare("CREATE TABLE IF NOT EXISTS telegram_access_reviews (chat_id TEXT PRIMARY KEY,status TEXT NOT NULL DEFAULT 'clear',reason TEXT NOT NULL DEFAULT '',flagged_at TEXT,deadline_at TEXT,updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+
     const session = await db.prepare(
-      "SELECT u.email FROM site_user_sessions s JOIN site_users u ON u.id=s.user_id WHERE s.id_hash=? AND s.expires_at>datetime('now')"
-    ).bind(await sha256(token)).first<{ email: string }>();
+      "SELECT u.email, r.status AS review_status, CASE WHEN r.status IN ('warning','submitted') AND r.deadline_at IS NOT NULL AND datetime(r.deadline_at)<=datetime('now') THEN 1 ELSE 0 END AS deadline_expired FROM site_user_sessions s JOIN site_users u ON u.id=s.user_id LEFT JOIN telegram_access_reviews r ON r.chat_id=CASE WHEN u.email LIKE 'telegram-%' THEN replace(substr(u.email,10),'@telegram.local','') ELSE '' END WHERE s.id_hash=? AND s.expires_at>datetime('now')"
+    ).bind(await sha256(token)).first<{
+      email: string;
+      review_status: string | null;
+      deadline_expired: number;
+    }>();
 
     // Google users and unrelated cookies keep their existing API behavior.
     if (!session?.email?.startsWith("telegram-")) return next();
 
-    const chatId = session.email.slice("telegram-".length).replace(/@telegram\.local$/, "");
-    if (!/^\d+$/.test(chatId)) return json({ error: "Telegram account session is invalid." }, 401);
+    const chatId = session.email.slice("telegram-".length).replace(/@telegram\\.local$/, "");
+    if (!/^\\d+$/.test(chatId)) return json({ error: "Telegram account session is invalid." }, 401);
 
     if (REVERIFICATION_EXEMPT_PATHS.has(url.pathname)) return next();
 
-    await db.prepare("CREATE TABLE IF NOT EXISTS telegram_access_reviews (chat_id TEXT PRIMARY KEY,status TEXT NOT NULL DEFAULT 'clear',reason TEXT NOT NULL DEFAULT '',flagged_at TEXT,deadline_at TEXT,updated_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
-    const review = await db.prepare(
-      "SELECT status,deadline_at FROM telegram_access_reviews WHERE chat_id=?"
-    ).bind(chatId).first<{ status: string; deadline_at: string | null }>();
-
-    if (!review || !["warning", "restricted", "submitted"].includes(review.status)) return next();
-
-    let status = review.status;
-    if (["warning", "submitted"].includes(status) && review.deadline_at) {
+    let status = session.review_status || "clear";
+    if (session.deadline_expired === 1) {
       await db.prepare(
         "UPDATE telegram_access_reviews SET status='restricted',updated_at=datetime('now') WHERE chat_id=? AND status IN ('warning','submitted') AND datetime(deadline_at)<=datetime('now')"
       ).bind(chatId).run();
-      const latest = await db.prepare(
-        "SELECT status FROM telegram_access_reviews WHERE chat_id=?"
-      ).bind(chatId).first<{ status: string }>();
-      status = latest?.status || status;
+      // The joined row proves the deadline elapsed, so no follow-up SELECT is
+      // needed. Enforce the restriction immediately after the update.
+      status = "restricted";
     }
 
     if (status === "restricted") {
       return json({
-        error: status === "restricted"
-          ? "This MaseNet account is restricted pending manual approval of a genuine replacement screenshot."
-          : "This account is under YouTube re-verification. Submit a genuine replacement screenshot and wait for manual approval.",
+        error: "This MaseNet account is restricted pending manual approval of a genuine replacement screenshot.",
         verificationRequired: true,
         reviewStatus: status,
       }, 403);
