@@ -223,7 +223,7 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: M
   try { body = await request.json() as { action?: string; confirm?: string }; }
   catch { return json({ ok: false, status: "invalid-json" }, 400); }
   if (body.confirm !== "MASENET_COPY_D1_TO_TURSO") return json({ ok: false, status: "confirmation-required" }, 400);
-  if (!["start", "copy"].includes(body.action || "")) return json({ ok: false, status: "invalid-action" }, 400);
+  if (!["start", "copy", "diagnose"].includes(body.action || "")) return json({ ok: false, status: "invalid-action" }, 400);
   const url = env.TURSO_URL?.trim();
   const authToken = env.TURSO_AUTH_TOKEN?.trim();
   if (!url || !authToken) return json({ ok: false, status: "not-configured" }, 503);
@@ -247,10 +247,10 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: M
         pendingTables: pending.length,
         dependencies,
         eligibleNextTable: eligibleNext?.table_name ?? null,
-        blockedTables: pending.filter((row) => row.table_name !== eligibleNext?.table_name).map((row) => ({
+        blockedTables: pending.map((row) => ({
           table: row.table_name,
           waitingFor: dependencies.filter((dependency) => dependency.child === row.table_name && dependency.parent !== row.table_name && !completed.has(dependency.parent)).map((dependency) => dependency.parent)
-        })),
+        })).filter((row) => row.waitingFor.length > 0),
         note: "Read-only diagnosis. No application records or migration progress were changed."
       });
     }
