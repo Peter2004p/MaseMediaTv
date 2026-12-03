@@ -17,8 +17,8 @@ export const cookie = (request: Request, name: string) => {
   }
   return null;
 };
-export async function ensureAdminRoles(env: Env) {
-  await env.DB.prepare("CREATE TABLE IF NOT EXISTS admin_roles (email TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('owner','bulk')), created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
+export async function ensureAdminRoles(env: Env, db: AuthDatabase = env.DB) {
+  await db.prepare("CREATE TABLE IF NOT EXISTS admin_roles (email TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN ('owner','bulk')), created_at TEXT NOT NULL DEFAULT (datetime('now')))").run();
   const owner = ownerEmail(env);
   const existing = await db.prepare("SELECT role FROM admin_roles WHERE lower(email)=?").bind(owner).first<{ role: AdminRole }>();
   if (existing?.role !== "owner") {
@@ -33,25 +33,25 @@ export async function ensureAdminRoles(env: Env) {
 export async function currentAdmin(request: Request, env: Env, db: AuthDatabase = env.DB) {
   const token = cookie(request, "masetv_session");
   if (!token) return null;
-  await ensureAdminRoles(env);
-  return await env.DB.prepare("SELECT a.id,a.email,r.role FROM admin_sessions s JOIN admins a ON a.id=s.admin_id JOIN admin_roles r ON lower(r.email)=lower(a.email) WHERE s.id_hash=? AND s.expires_at > datetime('now') AND lower(a.email)=lower(r.email)")
+  await ensureAdminRoles(env, db);
+  return await db.prepare("SELECT a.id,a.email,r.role FROM admin_sessions s JOIN admins a ON a.id=s.admin_id JOIN admin_roles r ON lower(r.email)=lower(a.email) WHERE s.id_hash=? AND s.expires_at > datetime('now') AND lower(a.email)=lower(r.email)")
     .bind(await sha256(token)).first<{ id: string; email: string; role: AdminRole }>();
 }
-export async function requireAdmin(request: Request, env: Env) {
-  const admin = await currentAdmin(request, env);
+export async function requireAdmin(request: Request, env: Env, db: AuthDatabase = env.DB) {
+  const admin = await currentAdmin(request, env, db);
   if (!admin) return { admin: null, response: json({ error: "Admin sign-in required" }, 401) };
   if (admin.role === "owner") return { admin, response: null };
   const url = new URL(request.url);
   const path = url.pathname;
   const method = request.method.toUpperCase();
   const allowed = (path === "/api/titles" && method === "POST") ||
-    (/^\/api\/titles\/[^/]+$/.test(path) && method === "PUT") ||
+    (/^\\/api\\/titles\\/[^/]+$/.test(path) && method === "PUT") ||
     (path === "/api/media/upload" && method === "POST");
   if (!allowed) return { admin: null, response: json({ error: "This account is limited to Bulk URLs and Auto Bulk URLs. Ask the MaseNet owner for access to other admin tools." }, 403) };
   return { admin, response: null };
 }
-export async function requireOwner(request: Request, env: Env) {
-  const gate = await requireAdmin(request, env);
+export async function requireOwner(request: Request, env: Env, db: AuthDatabase = env.DB) {
+  const gate = await requireAdmin(request, env, db);
   if (gate.response) return gate;
   if (gate.admin?.role !== "owner") return { admin: null, response: json({ error: "Only the MaseNet owner can manage administrator accounts." }, 403) };
   return gate;
