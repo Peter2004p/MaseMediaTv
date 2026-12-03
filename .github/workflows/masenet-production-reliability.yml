@@ -25,19 +25,14 @@ jobs:
           BASE_URL: https://masetv-cloudflare-migration.pages.dev
         run: |
           node --input-type=module <<'NODE'
-          const base = process.env.BASE_URL.endsWith("/") ? process.env.BASE_URL.slice(0, -1) : process.env.BASE_URL;
+          const base = process.env.BASE_URL.replace(/\/$/, "");
           const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
           let lastError = "No attempt made";
 
           for (let attempt = 1; attempt <= 10; attempt++) {
             try {
-              const home = await fetch(base, { redirect: "follow", signal: AbortSignal.timeout(12000) });
-              if (!home.ok) throw new Error("Homepage returned HTTP " + home.status);
-              const html = await home.text();
-              if (!html.includes("MaseNet") && !html.includes("masenet")) {
-                throw new Error("Homepage response did not contain the MaseNet app marker");
-              }
-
+              // Check the maintenance-exempt health route first. This validates
+              // production D1/catalogue/storage without opening public traffic.
               const response = await fetch(base + "/api/_health", {
                 headers: { "accept": "application/json" },
                 signal: AbortSignal.timeout(12000),
@@ -52,7 +47,22 @@ jobs:
               }
               if (!health.readiness?.mediaStorage) throw new Error("Production media storage binding is missing");
 
-              console.log("PASS: production homepage responds");
+              const home = await fetch(base, { redirect: "follow", signal: AbortSignal.timeout(12000), cache: "no-store" });
+              const html = await home.text();
+              if (home.status === 503) {
+                if (!/MASENET/i.test(html) || !/maintenance/i.test(html)) {
+                  throw new Error("Homepage returned HTTP 503 without the expected MaseNet maintenance page");
+                }
+                console.log("PASS: public homepage is intentionally in MaseNet maintenance mode (HTTP 503)");
+              } else if (home.ok) {
+                if (!/MaseNet|masenet/i.test(html)) {
+                  throw new Error("Homepage response did not contain the MaseNet app marker");
+                }
+                console.log("PASS: production homepage responds with MaseNet");
+              } else {
+                throw new Error("Homepage returned unexpected HTTP " + home.status);
+              }
+
               console.log("PASS: MaseNet health endpoint responds");
               console.log("PASS: D1 database is reachable");
               console.log("PASS: catalogue contains " + health.catalogueCount + " titles");
