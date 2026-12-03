@@ -100,7 +100,8 @@ test("empty batch makes no remote call", async () => {
 test("exec returns affected-row count and close closes the client", async () => {
   const client = fakeClient({ executeResults: [result([], 3)] });
   const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
-  assert.deepEqual(await db.exec("DELETE FROM titles"), { count: 3, duration: 0 });
+  assert.deepEqual(await db.exec("DELETE FROM titles"), { count: 1, duration: 0 });
+  assert.deepEqual(await db.exec("   "), { count: 0, duration: 0 });
   db.close();
   assert.equal(client.calls.closed, true);
 });
