@@ -27,7 +27,7 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: Pr
   let stage = "connect-and-list-tables";
   try {
     const [d1TablesResult, tursoTablesResult] = await Promise.all([
-      env.DB.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '_cf_KV' ORDER BY name`).all<TableRow>(),
+      env.DB.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('_cf_KV','_masenet_migration_state') ORDER BY name`).all<TableRow>(),
       client.execute(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '_cf_KV' ORDER BY name`)
     ]);
     const d1Names = (d1TablesResult.results || []).map(row => row.name).sort();
