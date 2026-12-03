@@ -1,8 +1,9 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
+import type { TursoRuntimeEnv } from "../../_shared/turso-runtime.ts";
 import { json } from "../auth/_shared";
 import { sendTelegramTitleNotifications } from "../_telegram-notifications";
 
-interface Env {
-  DB: D1Database;
+interface Env extends TursoRuntimeEnv {
   MASE_STREAM_BOT_TOKEN?: string;
   MASE_STREAM_BOT_WEBHOOK_SECRET?: string;
   ADMIN_TELEGRAM_CHAT_ID?: string;
@@ -13,7 +14,7 @@ type TelegramMessage = {
   from?: { id?: number | string };
   text?: string;
   caption?: string;
-};
+});
 type ParsedStream = {
   url: string; filename: string; title: string; year: string; kind: "movie" | "drama";
   season: number; episode: number; quality: string; codec: string; format: string; host: string;
@@ -40,7 +41,7 @@ const recordVaultDeliveryFailure = async (
     .slice(0, 240);
   console.error("MaseNet vault delivery failure", { stage, message: safeMessage });
   try {
-    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
+    await db.prepare(`CREATE TABLE IF NOT EXISTS telegram_media_delivery_diagnostics (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       stage TEXT NOT NULL,
       error_message TEXT NOT NULL,
@@ -48,7 +49,7 @@ const recordVaultDeliveryFailure = async (
       media_asset_id TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT(datetime('now'))
     )`).run();
-    await env.DB.prepare(`INSERT INTO telegram_media_delivery_diagnostics
+    await db.prepare(`INSERT INTO telegram_media_delivery_diagnostics
       (stage,error_message,token_hash_prefix,media_asset_id) VALUES (?,?,?,?)`)
       .bind(stage, safeMessage, tokenHashPrefix, mediaAssetId).run();
   } catch (diagnosticError) {
@@ -67,7 +68,7 @@ export async function deliverVaultDownload(env: Env, chatId: string, rawToken: s
     tokenHash = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
     const claimMarker = "processing:" + Math.floor(Date.now() / 1000);
     stage = "token_claim";
-    const claim = await env.DB.prepare(`
+    const claim = await db.prepare(`
       UPDATE telegram_media_delivery_tokens SET used_at=?
       WHERE token_hash=? AND expires_at>datetime('now')
         AND (used_at IS NULL OR (substr(used_at,1,11)='processing:' AND CAST(substr(used_at,12) AS INTEGER)<unixepoch()-120))
@@ -77,11 +78,11 @@ export async function deliverVaultDownload(env: Env, chatId: string, rawToken: s
     if (!claim?.media_asset_id) return "invalid";
     mediaAssetId = claim.media_asset_id;
     const release = async () => {
-      await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=NULL WHERE token_hash=? AND used_at=?")
+      await db.prepare("UPDATE telegram_media_delivery_tokens SET used_at=NULL WHERE token_hash=? AND used_at=?")
         .bind(tokenHash, claimMarker).run().catch(() => undefined);
     };
     stage = "asset_lookup";
-    const asset = await env.DB.prepare(`
+    const asset = await db.prepare(`
       SELECT a.vault_chat_id,a.vault_message_id,a.title,a.media_kind,a.season,a.episode,a.quality,
         COALESCE(t.name,a.title) AS catalog_title
       FROM telegram_media_assets a LEFT JOIN titles t ON t.id=a.title_id
@@ -108,12 +109,12 @@ export async function deliverVaultDownload(env: Env, chatId: string, rawToken: s
       return "failed";
     }
     stage = "mark_token_used";
-    await env.DB.prepare("UPDATE telegram_media_delivery_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at=?")
+    await db.prepare("UPDATE telegram_media_delivery_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at=?")
       .bind(tokenHash, claimMarker).run().catch(async error => {
         await recordVaultDeliveryFailure(env, stage, error, tokenHash.slice(0,12), mediaAssetId);
       });
     stage = "delivery_log";
-    await env.DB.prepare("INSERT INTO telegram_media_delivery_logs(media_asset_id,chat_id) VALUES (?,?)")
+    await db.prepare("INSERT INTO telegram_media_delivery_logs(media_asset_id,chat_id) VALUES (?,?)")
       .bind(mediaAssetId, chatId).run().catch(async error => {
         await recordVaultDeliveryFailure(env, stage, error, tokenHash.slice(0,12), mediaAssetId);
       });
@@ -133,7 +134,7 @@ export async function deliverVaultAssetDirect(env: Env, chatId: string, rawAsset
   const assetId = rawAssetId.toLowerCase();
   if (!/^[0-9a-f-]{36}$/.test(assetId)) return "unavailable";
   try {
-    const asset = await env.DB.prepare(`
+    const asset = await db.prepare(`
       SELECT a.vault_chat_id,a.vault_message_id,a.title,a.media_kind,a.season,a.episode,a.quality,
         COALESCE(t.name,a.title) AS catalog_title
       FROM telegram_media_assets a LEFT JOIN titles t ON t.id=a.title_id
@@ -205,7 +206,7 @@ const inferCodec = (streamUrl: unknown): string => {
 };
 const findMatches = async (env: Env, parsed: ParsedStream) => {
   const kind = parsed.kind === "drama" ? "drama" : "movie";
-  const rows = await env.DB.prepare("SELECT id,name,kind,metadata_json FROM titles WHERE kind=?")
+  const rows = await db.prepare("SELECT id,name,kind,metadata_json FROM titles WHERE kind=?")
     .bind(kind).all<{ id: string; name: string; kind: string; metadata_json: string }>();
   return (rows.results || []).filter(row => {
     if (normalize(row.name) !== normalize(parsed.title)) return false;
@@ -218,7 +219,7 @@ const findMatches = async (env: Env, parsed: ParsedStream) => {
 };
 const applyPending = async (env: Env, pendingId: string) => {
   // Season/episode 0/0 is reserved for a standalone movie in the existing pending table.
-  const pending = await env.DB.prepare("UPDATE stream_manager_pending SET status='applying' WHERE id=? AND status='pending' RETURNING id,stream_url,title,year,season,episode,quality,codec,format,host")
+  const pending = await db.prepare("UPDATE stream_manager_pending SET status='applying' WHERE id=? AND status='pending' RETURNING id,stream_url,title,year,season,episode,quality,codec,format,host")
     .bind(pendingId)
     .first<{ id: string; stream_url: string; title: string; year: string; season: number; episode: number; quality: string; codec: string; format: string; host: string }>();
   if (!pending) return { ok: false, message: "This item was already processed or has expired." };
@@ -226,7 +227,7 @@ const applyPending = async (env: Env, pendingId: string) => {
   const kind = isMovie ? "movie" : "drama";
   const type = isMovie ? "Movie" : "Drama";
   try {
-    const matches = await env.DB.prepare("SELECT id,name,kind,metadata_json FROM titles WHERE kind=?")
+    const matches = await db.prepare("SELECT id,name,kind,metadata_json FROM titles WHERE kind=?")
       .bind(kind).all<{ id: string; name: string; kind: string; metadata_json: string }>();
     const matching = (matches.results || []).filter(row => {
       if (normalize(row.name) !== normalize(pending.title)) return false;
@@ -241,7 +242,7 @@ const applyPending = async (env: Env, pendingId: string) => {
     if (row) {
       try { metadata = JSON.parse(row.metadata_json || "{}") as Record<string, unknown>; } catch {}
     } else if (matching.length > 1) {
-      await env.DB.prepare("UPDATE stream_manager_pending SET status='needs_review',processed_at=datetime('now') WHERE id=? AND status='applying'")
+      await db.prepare("UPDATE stream_manager_pending SET status='needs_review',processed_at=datetime('now') WHERE id=? AND status='applying'")
         .bind(pendingId).run();
       return { ok: false, message: "More than one matching " + kind + " title exists. Resolve the duplicate titles in the Admin Library first." };
     }
@@ -265,7 +266,7 @@ const applyPending = async (env: Env, pendingId: string) => {
         id, name: pending.title, type, year: pending.year,
         quality: pending.quality, episodes: [firstEpisode]
       };
-      await env.DB.prepare("INSERT INTO titles (id,name,kind,metadata_json) VALUES (?,?,?,?)")
+      await db.prepare("INSERT INTO titles (id,name,kind,metadata_json) VALUES (?,?,?,?)")
         .bind(id, pending.title, kind, JSON.stringify(metadata)).run();
       action = isMovie ? "Created a new movie and added its stream" : "Created a new drama and added its first episode";
     } else {
@@ -285,7 +286,7 @@ const applyPending = async (env: Env, pendingId: string) => {
           ...streamVariant, qualities: []
         });
         metadata.episodes = episodes;
-        await env.DB.prepare("UPDATE titles SET metadata_json=?,updated_at=datetime('now') WHERE id=?")
+        await db.prepare("UPDATE titles SET metadata_json=?,updated_at=datetime('now') WHERE id=?")
           .bind(JSON.stringify(metadata), row.id).run();
         action = isMovie ? "Added a stream to the existing movie record" : "Added a new episode to the existing drama";
       } else {
@@ -314,12 +315,12 @@ const applyPending = async (env: Env, pendingId: string) => {
           action = "Added another quality/codec version to the existing " + (isMovie ? "movie" : "episode");
         }
         metadata.episodes = episodes;
-        await env.DB.prepare("UPDATE titles SET metadata_json=?,updated_at=datetime('now') WHERE id=?")
+        await db.prepare("UPDATE titles SET metadata_json=?,updated_at=datetime('now') WHERE id=?")
           .bind(JSON.stringify(metadata), row.id).run();
       }
     }
 
-    await env.DB.prepare("UPDATE stream_manager_pending SET status='applied',processed_at=datetime('now') WHERE id=? AND status='applying'")
+    await db.prepare("UPDATE stream_manager_pending SET status='applied',processed_at=datetime('now') WHERE id=? AND status='applying'")
       .bind(pendingId).run();
     if (!row) {
       await sendTelegramTitleNotifications(env, {
@@ -344,13 +345,13 @@ const applyPending = async (env: Env, pendingId: string) => {
         "\nS" + String(pending.season).padStart(2, "0") + "E" + String(pending.episode).padStart(2, "0");
     return { ok: true, message: action + ".\n" + detail + "\n" + pending.quality + " · " + pending.codec };
   } catch (error) {
-    await env.DB.prepare("UPDATE stream_manager_pending SET status='pending' WHERE id=? AND status='applying'")
+    await db.prepare("UPDATE stream_manager_pending SET status='pending' WHERE id=? AND status='applying'")
       .bind(pendingId).run().catch(() => undefined);
     throw error;
   }
 };
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => withRouteDatabase(env, async ({ db }) => {
   const token = String(env.MASE_STREAM_BOT_TOKEN || "").trim();
   const secret = String(env.MASE_STREAM_BOT_WEBHOOK_SECRET || "").trim();
   const adminId = String(env.ADMIN_TELEGRAM_CHAT_ID || "").trim();
@@ -361,7 +362,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     message?: TelegramMessage;
     callback_query?: { id: string; data?: string; from?: { id?: number | string }; message?: { chat?: { id?: number | string } } };
   };
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS stream_manager_pending (
+  await db.prepare(`CREATE TABLE IF NOT EXISTS stream_manager_pending (
     id TEXT PRIMARY KEY, stream_url TEXT NOT NULL, filename TEXT NOT NULL, title TEXT NOT NULL,
     year TEXT NOT NULL DEFAULT '', season INTEGER NOT NULL, episode INTEGER NOT NULL,
     quality TEXT NOT NULL, codec TEXT NOT NULL, format TEXT NOT NULL, host TEXT NOT NULL,
@@ -370,11 +371,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   )`).run();
   // Telegram retries webhook deliveries. Claim each update ID once so a retry
   // cannot create a second pending item or repeat a catalogue write.
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS stream_manager_updates (
+  await db.prepare(`CREATE TABLE IF NOT EXISTS stream_manager_updates (
     update_id INTEGER PRIMARY KEY, received_at TEXT NOT NULL DEFAULT(datetime('now'))
   )`).run();
   if (Number.isSafeInteger(update.update_id)) {
-    const claimed = await env.DB.prepare("INSERT OR IGNORE INTO stream_manager_updates (update_id) VALUES (?)")
+    const claimed = await db.prepare("INSERT OR IGNORE INTO stream_manager_updates (update_id) VALUES (?)")
       .bind(update.update_id).run();
     if (Number(claimed.meta?.changes || 0) === 0) return json({ ok: true, duplicate: true });
   }
@@ -388,7 +389,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (!match) return json({ ok: true });
     await telegram(env, "answerCallbackQuery", { callback_query_id: cb.id, text: match[1] === "apply" ? "Applying catalogue update…" : "Submission dismissed." }).catch(() => undefined);
     if (match[1] === "ignore") {
-      await env.DB.prepare("UPDATE stream_manager_pending SET status='ignored',processed_at=datetime('now') WHERE id=? AND status='pending'").bind(match[2]).run();
+      await db.prepare("UPDATE stream_manager_pending SET status='ignored',processed_at=datetime('now') WHERE id=? AND status='pending'").bind(match[2]).run();
       return json({ ok: true });
     }
     const result = await applyPending(env, match[2]);
@@ -425,7 +426,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
   const matches = await findMatches(env, parsed);
   const id = crypto.randomUUID();
-  await env.DB.prepare(`INSERT INTO stream_manager_pending
+  await db.prepare(`INSERT INTO stream_manager_pending
     (id,stream_url,filename,title,year,season,episode,quality,codec,format,host)
     VALUES (?,?,?,?,?,?,?,?,?,?,?)`).bind(id, parsed.url, parsed.filename, parsed.title, parsed.year, parsed.season, parsed.episode, parsed.quality, parsed.codec, parsed.format, parsed.host).run();
   const detail = parsed.kind === "movie"
