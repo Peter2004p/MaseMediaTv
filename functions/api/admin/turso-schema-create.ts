@@ -157,7 +157,8 @@ export const onRequestPost = async ({
         indexes: created.filter((row) => row.type === "index").length
       },
       differences: { missing, extra, changed },
-      recordsCopied: false,\n      additiveRepair,
+      recordsCopied: false,
+      additiveRepair,
       note: "Only DDL was applied. No application records were read or copied. D1 remains the active application database."
     });
   } catch {
@@ -202,7 +203,7 @@ small{color:#aaa}
 <body><main>
 <h1>MaseNet · Prepare Turso database</h1>
 <p>This creates the empty database structure only: 75 tables and 30 indexes, copied from the live D1 schema.</p>
-<p><strong>No application records will be copied or deleted.</strong> D1 remains MaseNet's active database. The target must be completely empty or the operation will refuse to proceed.</p>
+<p><strong>No application records will be copied or deleted.</strong> D1 remains MaseNet's active database. An existing target is accepted only when its schema exactly matches except for the single known, empty telegram_support_sessions table; any other difference is refused.</p>
 <button id="create">Create empty Turso schema</button>
 <p id="status" role="status">Only continue if you are signed in as the MaseNet owner.</p>
 <pre id="result"></pre>
