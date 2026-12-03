@@ -156,6 +156,13 @@ test("local libsql integration: RETURNING works and failed batches roll back", a
     );
     const rows = await db.prepare("SELECT label FROM integration_items ORDER BY id").all();
     assert.deepEqual(rows.results.map(row => row.label), ["first"]);
+
+    await db.exec("CREATE TABLE IF NOT EXISTS analytics_presence (session_key TEXT PRIMARY KEY, route TEXT NOT NULL DEFAULT '/', last_seen TEXT NOT NULL DEFAULT (datetime('now')))");
+    await db.prepare("INSERT INTO analytics_presence(session_key,route,last_seen) VALUES(?,?,datetime('now','-20 minutes'))").bind("stale","/old").run();
+    await db.prepare("INSERT INTO analytics_presence(session_key,route,last_seen) VALUES(?,?,datetime('now'))").bind("active","/").run();
+    await db.prepare("DELETE FROM analytics_presence WHERE last_seen < datetime('now','-10 minutes')").run();
+    const presence = await db.prepare("SELECT COUNT(*) AS count FROM analytics_presence WHERE last_seen >= datetime('now','-90 seconds')").first();
+    assert.equal(Number(presence.count), 1);
   } finally {
     db.close();
   }
