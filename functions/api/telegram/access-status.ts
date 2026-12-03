@@ -1,4 +1,6 @@
-interface Env { DB: D1Database; TELEGRAM_BOT_TOKEN?: string; MASE_STREAM_BOT_TOKEN?: string; }
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
+import type { TursoRuntimeEnv } from "../../_shared/turso-runtime.ts";
+interface Env extends TursoRuntimeEnv { TELEGRAM_BOT_TOKEN?: string; MASE_STREAM_BOT_TOKEN?: string; }
 const telegramBotToken = (env: Env) => String(env.TELEGRAM_BOT_TOKEN || env.MASE_STREAM_BOT_TOKEN || "").trim();
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 async function hmac(key: BufferSource, data: string) {
@@ -7,7 +9,7 @@ async function hmac(key: BufferSource, data: string) {
 }
 const hex = (value: Uint8Array) => [...value].map(byte => byte.toString(16).padStart(2, "0")).join("");
 
-export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
+export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => withRouteDatabase(env, async ({ db }) => {
   const botToken = telegramBotToken(env);
   if (!botToken) return json({ error: "Telegram membership verification is not configured." }, 503);
   const body = await request.json().catch(() => ({})) as { initData?: string };
@@ -34,16 +36,16 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
   if (!user?.id) return json({ error: "Telegram user was not found." }, 401);
   const chatId = String(user.id);
 
-  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS telegram_access_verification (
+  await db.prepare(`CREATE TABLE IF NOT EXISTS telegram_access_verification (
     chat_id TEXT PRIMARY KEY,
     masemedia_ok INTEGER NOT NULL DEFAULT 0,
     moondramac_ok INTEGER NOT NULL DEFAULT 0,
     membership_checked_at TEXT,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`).run();
-  try { await env.DB.prepare("ALTER TABLE telegram_access_verification ADD COLUMN membership_checked_at TEXT").run(); } catch { /* Existing column. */ }
+  try { await db.prepare("ALTER TABLE telegram_access_verification ADD COLUMN membership_checked_at TEXT").run(); } catch { /* Existing column. */ }
 
-  const saved = await env.DB.prepare(
+  const saved = await db.prepare(
     "SELECT masemedia_ok,moondramac_ok,membership_checked_at FROM telegram_access_verification WHERE chat_id=?"
   ).bind(chatId).first<{ masemedia_ok: number; moondramac_ok: number; membership_checked_at: string | null }>();
   const checkedAt = saved?.membership_checked_at ? Date.parse(saved.membership_checked_at.replace(" ", "T") + "Z") : 0;
@@ -81,7 +83,7 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
     membership.moondramac = checks[1];
     const checksSucceeded = Object.keys(membershipCheckErrors).length === 0;
     if (checksSucceeded) {
-      await env.DB.prepare(
+      await db.prepare(
         "INSERT INTO telegram_access_verification (chat_id,masemedia_ok,moondramac_ok,membership_checked_at,updated_at) VALUES (?,?,?,datetime('now'),datetime('now')) ON CONFLICT(chat_id) DO UPDATE SET masemedia_ok=excluded.masemedia_ok,moondramac_ok=excluded.moondramac_ok,membership_checked_at=datetime('now'),updated_at=datetime('now')"
       ).bind(chatId, membership.masemedia ? 1 : 0, membership.moondramac ? 1 : 0).run();
     }
@@ -95,4 +97,4 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
     accessGranted,
     missing: [!membership.masemedia ? "masemedia" : null, !membership.moondramac ? "moondramac" : null].filter(Boolean)
   });
-};
+});
