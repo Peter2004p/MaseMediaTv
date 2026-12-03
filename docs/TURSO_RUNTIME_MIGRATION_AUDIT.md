@@ -188,7 +188,7 @@ Keep this preview Worker isolated. Before connecting it to production catalogue 
 
 ### Runtime migration conclusion
 
-The two schedulers that call production Pages endpoints inherit the Pages request-scoped selector through their target handlers. The Asian discovery preview is a separate D1-backed execution surface and remains outside the production catalogue migration boundary unless a future, explicit integration decision changes that. The legacy AppDeploy cron manifest remains a separate unresolved deployment-state check.
+The two schedulers that call production Pages endpoints inherit the Pages request-scoped selector through their target handlers. The Asian discovery preview is a separate D1-backed execution surface and remains outside the production catalogue migration boundary unless a future, explicit integration decision changes that.
 
 **No Cloudflare Worker schedule, script, binding, or production database was modified during this inventory.** The D1 production default and `TURSO_RUNTIME_ENABLED=OFF` decision remain unchanged.
 
