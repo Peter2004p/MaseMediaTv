@@ -25,7 +25,7 @@ const normalizeName = (value: unknown) => String(value ?? "").normalize("NFKC").
 const normalizeKind = (value: unknown) => {
   const type = String(value ?? "").trim().toLowerCase().replace(/[_-]+/g, " ");
   return ["drama", "dramas", "series", "tv series", "tv show", "show", "episode"].includes(type) ? "drama" : "movie";
-});
+};
 export const onRequestPut: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
   const request = context.request;
   const env = { ...context.env, DB: db };
