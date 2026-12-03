@@ -21,6 +21,15 @@ const schemaSql = `
   ORDER BY type, name
 `;
 
+// SQLite may format equivalent CREATE statements with different line breaks or
+// spaces around punctuation. Normalize those before comparing schema definitions.
+const canonicalSql = (sql: string | null | undefined) =>
+  (sql || "")
+    .replace(/\s+/g, " ")
+    .replace(/\s*([(),])\s*/g, "$1")
+    .trim()
+    .toLowerCase();
+
 const listSchema = async (client: any) => {
   const result = await client.execute(schemaSql);
   return result.rows.map((row: Record<string, unknown>) => ({
@@ -119,8 +128,7 @@ export const onRequestPost = async ({
       const extra = [...actual.keys()].filter((item) => !expected.has(item));
       const changed = [...expected.keys()].filter((item) =>
         actual.has(item) &&
-        (expected.get(item) || "").replace(/\s+/g, " ").trim().toLowerCase() !==
-        (actual.get(item) || "").replace(/\s+/g, " ").trim().toLowerCase()
+        canonicalSql(expected.get(item)) !== canonicalSql(actual.get(item))
       );
       const supportTableKey = "table:telegram_support_sessions";
       const supportTableSql = "CREATE TABLE telegram_support_sessions (chat_id TEXT PRIMARY KEY, category TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT(datetime('now')))";
@@ -134,8 +142,7 @@ export const onRequestPost = async ({
         extra.length === 0 &&
         changed.length === 0 &&
         sourceSupportTable &&
-        (sourceSupportTable.sql || "").replace(/\s+/g, " ").trim().toLowerCase() ===
-          supportTableSql.replace(/\s+/g, " ").trim().toLowerCase() &&
+        canonicalSql(sourceSupportTable.sql) === canonicalSql(supportTableSql) &&
         Number(sourceSupportCount?.row_count || 0) === 0;
       if (!onlyExpectedMissingTable) {
         return json({
@@ -166,8 +173,7 @@ export const onRequestPost = async ({
     const extra = [...actual.keys()].filter((key) => !expected.has(key));
     const changed = [...expected.keys()].filter((key) =>
       actual.has(key) &&
-      (expected.get(key) || "").replace(/\s+/g, " ").trim().toLowerCase() !==
-      (actual.get(key) || "").replace(/\s+/g, " ").trim().toLowerCase()
+      canonicalSql(expected.get(key)) !== canonicalSql(actual.get(key))
     );
 
     return json({
