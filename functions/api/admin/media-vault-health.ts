@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { json, requireOwner, type Env as AuthEnv } from "../auth/_shared";
 import { loadMediaVaultConfig } from "./_media-vault-config";
 
@@ -6,8 +7,10 @@ interface Env extends AuthEnv {
   MASE_STREAM_BOT_TOKEN?: string;
 }
 
-export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  const gate = await requireOwner(request, env);
+export const onRequestGet: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireOwner(request, env, db);
   if (gate.response) return gate.response;
 
   const checks: Record<string, unknown> = {};
@@ -127,4 +130,4 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   return json({ ok: true, checks });
-};
+});
