@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createClient as createLocalClient } from "@libsql/client";
 import { TursoD1Adapter } from "../functions/_shared/turso-d1-adapter.ts";
+import { createRouteDatabase } from "../functions/_shared/turso-runtime.ts";
 
 function fakeClient({ executeResults = [], batchResults = [] } = {}) {
   const calls = { execute: [], batch: [], closed: false };
@@ -167,3 +168,34 @@ test("local libsql integration: RETURNING works and failed batches roll back", a
     db.close();
   }
 });
+
+test("route database selector keeps D1 as the default and close is harmless", () => {
+  const d1 = { marker: "production-d1-binding" };
+  const selected = createRouteDatabase({ DB: d1, TURSO_RUNTIME_ENABLED: "false" });
+  assert.equal(selected.db, d1);
+  assert.equal(selected.source, "d1");
+  assert.doesNotThrow(() => selected.close());
+});
+
+test("route database selector requires exact opt-in and fails closed on missing Turso credentials", () => {
+  const d1 = { marker: "production-d1-binding" };
+  assert.equal(createRouteDatabase({ DB: d1, TURSO_RUNTIME_ENABLED: "TRUE" }).source, "d1");
+  assert.throws(
+    () => createRouteDatabase({ DB: d1, TURSO_RUNTIME_ENABLED: "true" }),
+    /required/
+  );
+});
+
+test("route database selector creates and closes a request-scoped Turso client only when opted in", () => {
+  const d1 = { marker: "production-d1-binding" };
+  const client = fakeClient();
+  const selected = createRouteDatabase(
+    { DB: d1, TURSO_RUNTIME_ENABLED: "true", TURSO_URL: "libsql://example", TURSO_AUTH_TOKEN: "token" },
+    () => client
+  );
+  assert.equal(selected.source, "turso");
+  assert.notEqual(selected.db, d1);
+  selected.close();
+  assert.equal(client.calls.closed, true);
+});
+
