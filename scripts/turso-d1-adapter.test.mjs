@@ -220,3 +220,36 @@ test("withRouteDatabase returns the operation result and closes the client", asy
   assert.equal(value, "turso");
   assert.equal(client.calls.closed, true);
 });
+
+
+test("test-only Turso aliases take precedence only with the explicit test flag", () => {
+  const d1 = { marker: "d1" };
+  const client = fakeClient();
+  const selected = createRouteDatabase({
+    DB: d1,
+    TURSO_RUNTIME_ENABLED: "false",
+    TURSO_URL: "libsql://production-placeholder",
+    TURSO_AUTH_TOKEN: "production-placeholder",
+    MASENET_TEST_TURSO_RUNTIME_ENABLED: "true",
+    MASENET_TEST_TURSO_URL: "libsql://test-example",
+    MASENET_TEST_TURSO_AUTH_TOKEN: "test-token"
+  }, (config) => {
+    assert.equal(config.url, "libsql://test-example");
+    assert.equal(config.authToken, "test-token");
+    return client;
+  });
+  assert.equal(selected.source, "turso");
+  selected.close();
+  assert.equal(client.calls.closed, true);
+});
+
+test("test-only Turso aliases do not change the D1 default", () => {
+  const d1 = { marker: "d1" };
+  const selected = createRouteDatabase({
+    DB: d1,
+    MASENET_TEST_TURSO_URL: "libsql://test-example",
+    MASENET_TEST_TURSO_AUTH_TOKEN: "test-token"
+  });
+  assert.equal(selected.source, "d1");
+  assert.equal(selected.db, d1);
+});
