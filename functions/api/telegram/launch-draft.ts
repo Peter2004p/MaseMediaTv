@@ -16,7 +16,7 @@ export const onRequestGet: PagesFunction<LaunchDraftEnv> = async ({ request, env
   if (!row) return json({ posts: null, updatedAt: null });
   try { return json({ posts: JSON.parse(row.posts_json), updatedAt: row.updated_at }); }
   catch { return json({ posts: null, updatedAt: row.updated_at }); }
-};
+});
 
 export const onRequestPost: PagesFunction<LaunchDraftEnv> = async ({ request, env }) => withRouteDatabase(env, async ({ db }) => {
   const gate = await requireOwner(request, env, db);
