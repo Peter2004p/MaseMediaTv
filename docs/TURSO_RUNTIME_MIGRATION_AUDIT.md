@@ -18,9 +18,9 @@ Status: planning/audit only. Production continues to use Cloudflare D1.
 The Telegram webhook and title-management routes use two adapter-sensitive patterns:
 
 - DML statements with `RETURNING`, consumed through `.first()` (including `INSERT OR IGNORE ... RETURNING`). The fake-client suite now checks row extraction for this call shape, but only a real Turso integration test can prove the server accepts the SQL and returns the expected row.
-- Multi-statement `.batch()` operations used to save paired AI conversation turns and update/delete groups of title records. The fake-client suite checks statement order and write-mode forwarding only; it does not establish rollback/atomicity when a statement fails midway.
+- Multi-statement `.batch()` operations used to save paired AI conversation turns and update/delete groups of title records. The suite now includes a local libsql integration test that executes DML `RETURNING` and deliberately fails a multi-statement batch to verify rollback in the local libsql engine. This is stronger than fake-client forwarding tests, but it still does not prove the hosted Turso service behaves identically under production networking, permissions, or replication conditions.
 
-These behaviors are explicit migration gates. Do not move Telegram webhook or title mutation routes to Turso until a disposable test database proves `RETURNING` behavior and confirms a failed batch leaves no partial writes. Avoid running destructive transaction tests against the production Turso database.
+These behaviors remain explicit migration gates. The local libsql test is a meaningful compatibility check, but hosted Turso validation against a separate disposable database is still required before moving Telegram webhook or title mutation routes. Never run destructive transaction tests against the production Turso database.
 
 ## Additional route dependency findings
 
