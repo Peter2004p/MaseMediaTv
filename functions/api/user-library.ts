@@ -116,8 +116,6 @@ export const onRequestGet: PagesFunction<LibraryEnv> = async ({ request, env }) 
   }
 });
 
-});
-
 export const onRequestPost: PagesFunction<LibraryEnv> = async ({ request, env }) => withRouteDatabase(env, async ({ db }) => {
   try {
     const userId = await resolveUser(request, env, db);
