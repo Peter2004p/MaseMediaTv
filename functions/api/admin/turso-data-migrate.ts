@@ -41,7 +41,7 @@ async function getState(client: ReturnType<typeof createClient>) {
 
 async function startMigration(env: MigrationEnv, client: ReturnType<typeof createClient>) {
   const tables = await listTables(env);
-  if (tables.length !== 74) return json({ ok: false, status: "source-schema-unexpected", tableCount: tables.length }, 409);
+  if (!tables.length) return json({ ok: false, status: "source-schema-empty" }, 409);
 
   const targetTablesResult = await client.execute(
     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '_cf_KV' ORDER BY name"
