@@ -47,7 +47,7 @@ Do not migrate only `auth/me` or the profile read APIs. Session creation, exchan
 
 Before any route is migrated, tests must cover:
 
-- positional and named parameter binding used by the route, including boolean-to-SQLite integer normalization;
+- positional and named parameter binding used by the route, including boolean-to-SQLite integer normalization, and D1-compatible single-statement `exec()` counts;
 - `all()`, `first()`, `first(columnName)`, and `run()` result shapes;
 - empty results, NULL values, blobs, booleans, and large integer handling;
 - `batch()` ordering, rollback/atomicity on a failing statement, and mixed read/write batches (the current fake-client contract test only verifies ordering and write-mode forwarding; it does not prove remote rollback/atomicity);
