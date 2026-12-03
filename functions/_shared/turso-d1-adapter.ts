@@ -1,0 +1,140 @@
+import { createClient } from "@libsql/client/web";
+
+/**
+ * A deliberately small D1-compatible facade for the application's existing
+ * prepare/bind/all/first/run/batch call pattern.
+ *
+ * This module is opt-in: existing routes continue using env.DB (D1) until
+ * each route is migrated and tested. Do not switch the production binding
+ * merely by adding this adapter.
+ */
+type SqlValue = string | number | bigint | boolean | null | ArrayBuffer | Uint8Array;
+
+type D1LikeResult<T = unknown> = {
+  success: true;
+  results: T[];
+  meta: {
+    changes: number;
+    last_row_id: number | null;
+    duration: number;
+    served_by: string;
+    internal: Record<string, never>;
+  };
+};
+
+type D1LikeRunResult = {
+  success: true;
+  meta: {
+    changes: number;
+    last_row_id: number | null;
+    duration: number;
+    served_by: string;
+    internal: Record<string, never>;
+  };
+};
+
+export type TursoDatabaseConfig = {
+  url: string;
+  authToken: string;
+};
+
+export class TursoPreparedStatement {
+  private values: SqlValue[] = [];
+
+  constructor(
+    private readonly client: ReturnType<typeof createClient>,
+    readonly sql: string
+  ) {}
+
+  bind(...values: unknown[]): TursoPreparedStatement {
+    this.values = values as SqlValue[];
+    return this;
+  }
+
+  async all<T = Record<string, unknown>>(): Promise<D1LikeResult<T>> {
+    const result = await this.client.execute({ sql: this.sql, args: this.values as never[] });
+    return {
+      success: true,
+      results: result.rows as unknown as T[],
+      meta: {
+        changes: result.rowsAffected,
+        last_row_id: result.lastInsertRowid == null ? null : Number(result.lastInsertRowid),
+        duration: 0,
+        served_by: "turso",
+        internal: {}
+      }
+    };
+  }
+
+  async first<T = Record<string, unknown>>(columnName?: string): Promise<T | null> {
+    const result = await this.client.execute({ sql: this.sql, args: this.values as never[] });
+    const row = result.rows[0];
+    if (!row) return null;
+    if (columnName) return (row as unknown as Record<string, unknown>)[columnName] as T ?? null;
+    return row as unknown as T;
+  }
+
+  async run(): Promise<D1LikeRunResult> {
+    const result = await this.client.execute({ sql: this.sql, args: this.values as never[] });
+    return {
+      success: true,
+      meta: {
+        changes: result.rowsAffected,
+        last_row_id: result.lastInsertRowid == null ? null : Number(result.lastInsertRowid),
+        duration: 0,
+        served_by: "turso",
+        internal: {}
+      }
+    };
+  }
+
+  getBatchStatement() {
+    return { sql: this.sql, args: this.values as never[] };
+  }
+}
+
+export class TursoD1Adapter {
+  private constructor(private readonly client: ReturnType<typeof createClient>) {}
+
+  static connect(config: TursoDatabaseConfig): TursoD1Adapter {
+    if (!config.url.trim() || !config.authToken.trim()) {
+      throw new Error("Turso URL and authentication token are required.");
+    }
+    return new TursoD1Adapter(createClient({
+      url: config.url.trim(),
+      authToken: config.authToken.trim()
+    }));
+  }
+
+  prepare(sql: string): TursoPreparedStatement {
+    return new TursoPreparedStatement(this.client, sql);
+  }
+
+  async batch<T = unknown>(statements: TursoPreparedStatement[]): Promise<D1LikeResult<T>[]> {
+    if (!statements.length) return [];
+    const results = await this.client.batch(
+      statements.map(statement => statement.getBatchStatement()),
+      "write"
+    );
+    return results.map(result => ({
+      success: true,
+      results: result.rows as unknown as T[],
+      meta: {
+        changes: result.rowsAffected,
+        last_row_id: result.lastInsertRowid == null ? null : Number(result.lastInsertRowid),
+        duration: 0,
+        served_by: "turso",
+        internal: {}
+      }
+    }));
+  }
+
+  async exec(sql: string): Promise<{ count: number; duration: number }> {
+    const result = await this.client.execute(sql);
+    return { count: result.rowsAffected, duration: 0 };
+  }
+
+  close(): void {
+    this.client.close();
+  }
+}
