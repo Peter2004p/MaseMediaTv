@@ -106,7 +106,7 @@ async function copyNextBatch(env: MigrationEnv, client: ReturnType<typeof create
   ).bind(PAGE_SIZE, current.next_offset).all<Record<string, unknown>>();
   const rows = source.results || [];
   try {
-    const statements = [];
+    const statements: { sql: string; args?: InValue[] }[] = [];
     if (rows.length) {
       const placeholders = names.map(() => "?").join(",");
       const insertSql = `INSERT INTO ${quote(table)} (${names.map(quote).join(",")}) VALUES (${placeholders})`;
