@@ -191,7 +191,7 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async ({ request, env }) 
     channels: channelReports,
     note: "The first post is pinned separately in each destination when the bot has the required channel edit/pin permission. Re-running this campaign skips posts already delivered."
   });
-};
+});
 
 export const onRequestGet: PagesFunction<LaunchEnv> = async ({ request, env }) => withRouteDatabase(env, async ({ db }) => {
   const gate = await requireOwner(request, env, db);
