@@ -23,7 +23,7 @@ const schemaSql = `
 
 const listSchema = async (client: any) => {
   const result = await client.execute(schemaSql);
-  return result.rows.map((row) => ({
+  return result.rows.map((row: Record<string, unknown>) => ({
     type: String(row.type),
     name: String(row.name),
     sql: row.sql == null ? null : String(row.sql)
