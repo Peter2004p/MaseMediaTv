@@ -89,6 +89,21 @@ test("exec returns affected-row count and close closes the client", async () => 
   assert.equal(client.calls.closed, true);
 });
 
+
+test("bind normalizes booleans to SQLite integers", async () => {
+  const client = fakeClient({ executeResults: [result([], 1)] });
+  const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
+  await db.prepare("UPDATE profiles SET is_kids=? WHERE id=?").bind(true, "p1").run();
+  assert.deepEqual(client.calls.execute[0].args, [1, "p1"]);
+});
+
+test("bind rejects unsupported values instead of forwarding invalid SQL arguments", () => {
+  const client = fakeClient();
+  const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
+  assert.throws(() => db.prepare("SELECT ?").bind(new Date()), /Unsupported SQL binding value/);
+  assert.equal(client.calls.execute.length, 0);
+});
+
 test("client errors propagate to callers", async () => {
   const client = fakeClient({ executeResults: [new Error("remote database unavailable")] });
   const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
