@@ -75,7 +75,7 @@ function adminSessionCookie(request: Request): string | null {
   return null;
 }
 
-async function hasActiveAdminSession(request: Request, env: Env): Promise<boolean> {
+async function hasActiveAdminSession(request: Request, env: Env, db: D1Database): Promise<boolean> {
   const token = adminSessionCookie(request);
   if (!token) return false;
   try {
@@ -134,7 +134,7 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => w
     // read data during maintenance. Each API handler still performs its own
     // role/owner authorization. All writes remain blocked until cutover.
     const method = request.method.toUpperCase();
-    if (["GET", "HEAD"].includes(method) && await hasActiveAdminSession(request, env)) {
+    if (["GET", "HEAD"].includes(method) && await hasActiveAdminSession(request, env, db)) {
       // Authenticated admins may load any page or read endpoint, including the
       // actual dashboard route and its static assets. Writes remain blocked.
       return next();
