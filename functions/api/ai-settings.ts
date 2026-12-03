@@ -9,8 +9,7 @@ const allowed: Record<string,string[]> = {
  avatar:["spark","robot","cat","panda","moon","bubble"], motion:["float","orbit","pulse","still"],
  shape:["glass","orb","cloud","star"], effect:["bubbles","sparkles","none"]
 });
-export const onRequestGet = async (context: { env: Env }) => withRouteDatabase(context.env, async (context) => withRouteDatabase(context.env, async ({ db }) => {
-
+export const onRequestGet = async (context: { env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
   const env = { ...context.env, DB: db };
   const rows = await env.DB.prepare("SELECT key,value_json FROM site_settings WHERE key IN ('ai_instructions','ai_appearance')").all<{key:string;value_json:string}>();
   let instructions = ""; let appearance = {...defaults};
@@ -25,8 +24,7 @@ export const onRequestGet = async (context: { env: Env }) => withRouteDatabase(c
   }
   return json({ instructions, settings: appearance });
 });
-export const onRequestPost = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async (context) => withRouteDatabase(context.env, async ({ db }) => {
-
+export const onRequestPost = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
   const request = context.request;
   const env = { ...context.env, DB: db };
   const auth = await requireAdmin(request, env, db); if (auth.response) return auth.response;
