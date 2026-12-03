@@ -73,20 +73,15 @@ async function startMigration(env: MigrationEnv, client: ReturnType<typeof creat
     }
   }
 
-  const tx = await client.transaction("write");
-  try {
-    await tx.execute(`CREATE TABLE ${quote(STATE_TABLE)} (table_name TEXT PRIMARY KEY, next_offset INTEGER NOT NULL DEFAULT 0, copied_rows INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT (datetime('now')))`);
-    for (const table of tables) {
-      await tx.execute({
-        sql: `INSERT INTO ${quote(STATE_TABLE)} (table_name,next_offset,copied_rows,completed) VALUES (?,0,0,0)`,
-        args: [table]
-      });
-    }
-    await tx.commit();
-  } catch (error) {
-    await tx.rollback();
-    throw error;
-  }
+  const initializationStatements = [
+    { sql: `CREATE TABLE ${quote(STATE_TABLE)} (table_name TEXT PRIMARY KEY, next_offset INTEGER NOT NULL DEFAULT 0, copied_rows INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT (datetime('now')))` },
+    ...tables.map((table) => ({
+      sql: `INSERT INTO ${quote(STATE_TABLE)} (table_name,next_offset,copied_rows,completed) VALUES (?,0,0,0)`,
+      args: [table]
+    }))
+  ];
+  // libSQL batch runs as one atomic transaction and one HTTP request.
+  await client.batch(initializationStatements, "write");
   return json({ ok: true, status: "initialized", tables: tables.length, pageSize: PAGE_SIZE, note: "Only migration progress metadata was created. Application rows are still untouched." });
 }
 
@@ -110,8 +105,8 @@ async function copyNextBatch(env: MigrationEnv, client: ReturnType<typeof create
     `SELECT * FROM ${quote(table)} ORDER BY ${orderBy} LIMIT ? OFFSET ?`
   ).bind(PAGE_SIZE, current.next_offset).all<Record<string, unknown>>();
   const rows = source.results || [];
-  const tx = await client.transaction("write");
   try {
+    const statements: { sql: string; args?: InValue[] }[] = [];
     if (rows.length) {
       const placeholders = names.map(() => "?").join(",");
       const insertSql = `INSERT INTO ${quote(table)} (${names.map(quote).join(",")}) VALUES (${placeholders})`;
@@ -124,16 +119,17 @@ async function copyNextBatch(env: MigrationEnv, client: ReturnType<typeof create
           if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "bigint") return value as InValue;
           throw new Error(`Unsupported SQLite value type in ${table}.`);
         });
-        await tx.execute({ sql: insertSql, args });
+        statements.push({ sql: insertSql, args });
       }
     }
     const nextOffset = current.next_offset + rows.length;
     const isComplete = rows.length < PAGE_SIZE;
-    await tx.execute({
+    statements.push({
       sql: `UPDATE ${quote(STATE_TABLE)} SET next_offset=?,copied_rows=copied_rows+?,completed=?,updated_at=datetime('now') WHERE table_name=?`,
       args: [nextOffset, rows.length, isComplete ? 1 : 0, table]
     });
-    await tx.commit();
+    // All inserts and the progress update commit atomically in one HTTP batch.
+    await client.batch(statements, "write");
     const completedTables = state.filter((row) => row.completed === 1).length + (isComplete ? 1 : 0);
     const copiedRows = state.reduce((sum, row) => sum + row.copied_rows, 0) + rows.length;
     return json({
@@ -149,7 +145,7 @@ async function copyNextBatch(env: MigrationEnv, client: ReturnType<typeof create
       note: "D1 remains the source of truth. Keep maintenance enabled until final verification succeeds."
     });
   } catch (error) {
-    await tx.rollback();
+    // client.batch is atomic; failed inserts leave the saved offset unchanged.
     throw error;
   }
 }
