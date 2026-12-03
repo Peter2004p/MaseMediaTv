@@ -34,7 +34,9 @@ export const onRequestGet: PagesFunction<TelegramEnv> = async (context) => withR
   const rows = await env.DB.prepare("SELECT chat_id,chat_type,title,active,created_at,updated_at FROM telegram_subscribers WHERE chat_type IN ('channel','supergroup') ORDER BY active DESC,title COLLATE NOCASE").all<Record<string, unknown>>();
   return json({ channels: rows.results || [] });
 };
-export const onRequestPost: PagesFunction<TelegramEnv> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<TelegramEnv> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
   const gate = await requireAdmin(request, env, db); if (gate.response) return gate.response;
   if (!env.TELEGRAM_BOT_TOKEN) return json({ error: "Telegram bot token is not configured on Cloudflare." }, 503);
   let body: Record<string, unknown>;
@@ -64,7 +66,9 @@ export const onRequestPost: PagesFunction<TelegramEnv> = async ({ request, env }
   await env.DB.prepare("INSERT INTO telegram_subscribers (chat_id,chat_type,title,active,updated_at) VALUES (?,?,?,?,datetime('now')) ON CONFLICT(chat_id) DO UPDATE SET chat_type=excluded.chat_type,title=excluded.title,active=1,updated_at=datetime('now')").bind(String(chat.result.id), chat.result.type, String(chat.result.title || chat.result.username || chatInput).slice(0,160), 1).run();
   return json({ ok: true, channel: { chat_id: String(chat.result.id), chat_type: chat.result.type, title: chat.result.title || chat.result.username || chatInput, active: 1 } }, 201);
 };
-export const onRequestDelete: PagesFunction<TelegramEnv> = async ({ request, env }) => {
+export const onRequestDelete: PagesFunction<TelegramEnv> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
   const gate = await requireAdmin(request, env, db); if (gate.response) return gate.response;
   let body: Record<string, unknown>;
   try { body = await request.json() as Record<string, unknown>; } catch { return json({ error: "Choose a registered channel." }, 400); }
