@@ -1,10 +1,13 @@
+import { withRouteDatabase } from "../../../_shared/turso-runtime.ts";
 import { Env, json, currentAdmin } from "../../auth/_shared";
 
 type SocialEnv = Env & { YOUTUBE_CLIENT_ID?: string; YOUTUBE_CLIENT_SECRET?: string };
 const randomState = () => { const bytes = new Uint8Array(32); crypto.getRandomValues(bytes); return [...bytes].map(x => x.toString(16).padStart(2,"0")).join(""); };
 
-export const onRequestGet: PagesFunction<SocialEnv> = async ({ request, env }) => {
-  const admin = await currentAdmin(request, env);
+export const onRequestGet: PagesFunction<SocialEnv> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const admin = await currentAdmin(request, env, db);
   if (!admin || admin.role !== "owner") return json({ error: "Only the MaseNet owner can connect social accounts." }, 403);
   if (!env.YOUTUBE_CLIENT_ID || !env.YOUTUBE_CLIENT_SECRET) return json({ error: "YouTube OAuth is not configured in Cloudflare yet." }, 503);
   const state = randomState();
@@ -24,5 +27,5 @@ export const onRequestGet: PagesFunction<SocialEnv> = async ({ request, env }) =
   target.searchParams.set("include_granted_scopes", "true");
   target.searchParams.set("state", state);
   return new Response(null, { status: 302, headers: { "Location": target.toString(), "Set-Cookie": "masenet_youtube_oauth_state="+state+"; HttpOnly; Secure; SameSite=Lax; Path=/api/social/youtube; Max-Age=600", "Cache-Control": "no-store" } });
-};
+});
 function urlOrigin(request: Request) { return new URL(request.url).origin; }
