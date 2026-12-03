@@ -72,6 +72,14 @@ const MAINTENANCE_API_EXEMPT_PATHS = new Set([
   "/api/admin/turso-check",
 ]);
 
+const MAINTENANCE_OWNER_READ_PATHS = new Set([
+  "/admin-portal",
+  "/admin-portal/",
+  "/admin-portal/index.html",
+  "/admin-portal/app.js",
+  "/admin-portal/styles.css",
+]);
+
 const REVERIFICATION_EXEMPT_PATHS = new Set([
   "/api/telegram/review-status",
   "/api/telegram/access-status",
@@ -87,6 +95,14 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
   if (maintenanceMode) {
     // Only explicitly listed migration diagnostics may pass through; their
     // route handlers still perform owner authentication before returning data.
+    // The private admin portal shell is safe to serve during maintenance.
+    // Its inventory endpoint is GET-only here and independently requires the owner session.
+    if (["GET", "HEAD"].includes(request.method.toUpperCase()) && MAINTENANCE_OWNER_READ_PATHS.has(url.pathname)) {
+      return next();
+    }
+    if (url.pathname === "/api/admin/media-vault-assets" && request.method.toUpperCase() === "GET") {
+      return next();
+    }
     if (url.pathname.startsWith("/api/") && MAINTENANCE_API_EXEMPT_PATHS.has(url.pathname)) {
       return next();
     }
