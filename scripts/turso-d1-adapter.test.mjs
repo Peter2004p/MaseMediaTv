@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createClient as createLocalClient } from "@libsql/client";
 import { TursoD1Adapter } from "../functions/_shared/turso-d1-adapter.ts";
-import { createRouteDatabase } from "../functions/_shared/turso-runtime.ts";
+import { createRouteDatabase, withRouteDatabase } from "../functions/_shared/turso-runtime.ts";
 
 function fakeClient({ executeResults = [], batchResults = [] } = {}) {
   const calls = { execute: [], batch: [], closed: false };
@@ -199,3 +199,24 @@ test("route database selector creates and closes a request-scoped Turso client o
   assert.equal(client.calls.closed, true);
 });
 
+
+test("withRouteDatabase always closes a request-scoped client after operation failure", async () => {
+  const client = fakeClient();
+  const env = { DB: { marker: "d1" }, TURSO_RUNTIME_ENABLED: "true", TURSO_URL: "libsql://example", TURSO_AUTH_TOKEN: "token" };
+  await assert.rejects(
+    withRouteDatabase(env, async ({ source }) => {
+      assert.equal(source, "turso");
+      throw new Error("route operation failed");
+    }, () => client),
+    /route operation failed/
+  );
+  assert.equal(client.calls.closed, true);
+});
+
+test("withRouteDatabase returns the operation result and closes the client", async () => {
+  const client = fakeClient();
+  const env = { DB: { marker: "d1" }, TURSO_RUNTIME_ENABLED: "true", TURSO_URL: "libsql://example", TURSO_AUTH_TOKEN: "token" };
+  const value = await withRouteDatabase(env, async ({ source }) => source, () => client);
+  assert.equal(value, "turso");
+  assert.equal(client.calls.closed, true);
+});
