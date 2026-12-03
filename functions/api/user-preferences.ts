@@ -34,7 +34,7 @@ export const onRequestGet:PagesFunction<Env>=async({request,env})=>withRouteData
    if(!valid)return json({error:"Unlock this profile with its PIN to access its private preferences."},423);
   }
   const row=await db.prepare("SELECT payload,updated_at FROM profile_preferences WHERE profile_id=?").bind(profileId).first<{payload:string;updated_at:string}>();
-  let prefs:any={});try{prefs=JSON.parse(row?.payload||"{}")}catch{}
+  let prefs:any={};try{prefs=JSON.parse(row?.payload||"{}")}catch{}
   return json({preferences:{subtitleLanguage:allowed.includes(prefs.subtitleLanguage)?prefs.subtitleLanguage:"off",audioLanguage:allowed.includes(prefs.audioLanguage)?prefs.audioLanguage:"auto"},profileId,updatedAt:row?.updated_at||null});
  }catch{return json({error:"Player preferences could not be loaded."},503)}
 });
