@@ -1,7 +1,8 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
+import type { TursoRuntimeEnv } from "../../_shared/turso-runtime.ts";
 import { json, requireAdmin } from "../auth/_shared";
 
-interface Env {
-  DB: D1Database;
+interface Env extends TursoRuntimeEnv {
   ADMIN_EMAIL?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
@@ -9,8 +10,8 @@ interface Env {
   TELEGRAM_WEBAPP_URL?: string;
 }
 
-export const onRequestGet = async ({ request, env }: { request: Request; env: Env }) => {
-  const gate = await requireAdmin(request, env);
+export const onRequestGet = async ({ request, env }: { request: Request; env: Env }) => withRouteDatabase(env, async ({ db }) => {
+  const gate = await requireAdmin(request, env, db);
   if (gate.response) return gate.response;
 
   if (!env.TELEGRAM_BOT_TOKEN) {
@@ -71,7 +72,7 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: En
       }
     }
     const urlMatches = info.url === expectedUrl;
-    const row = await env.DB.prepare("SELECT value_json FROM site_settings WHERE key='telegram_webhook'").first<{ value_json: string }>();
+    const row = await db.prepare("SELECT value_json FROM site_settings WHERE key='telegram_webhook'").first<{ value_json: string }>();
     let recorded = false;
     try { recorded = Boolean(row && JSON.parse(row.value_json).configured === true); } catch {}
 
@@ -104,4 +105,4 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: En
   } catch {
     return json({ ok: false, error: "Unable to contact Telegram right now." }, 502);
   }
-};
+});
