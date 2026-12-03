@@ -119,3 +119,31 @@ The middleware now avoids creating a database client for ordinary non-API page r
 5. Independently verify public production health and confirm all required Cloudflare bindings/secrets before proposing a production cutover.
 
 **Production decision:** D1 remains the production database and `TURSO_RUNTIME_ENABLED` remains OFF. The branch is still a draft and is not deployed to production. Do not enable the flag or merge this work until the hosted-database integration and rollback gates above pass.
+
+
+## Route and helper inventory follow-up — 2026-12-03
+
+A follow-up inspection covered all 90 TypeScript files under `functions/` at the current branch head. The remaining direct D1 operations are not all application routes that were accidentally missed; they fall into distinct groups:
+
+### Intentionally D1-backed migration control plane
+These endpoints compare or copy from the active D1 source and must continue to use D1 explicitly during migration:
+- `functions/api/admin/turso-data-preflight.ts`
+- `functions/api/admin/turso-data-migrate.ts`
+- `functions/api/admin/turso-schema-check.ts`
+- `functions/api/admin/turso-schema-create.ts`
+- `functions/api/admin/turso-check.ts`
+
+Do not route their D1 source reads through the runtime selector. Their Turso operations are separately authenticated and explicitly target the configured Turso database. In particular, the migration/copy endpoints must not be used as the disposable integration-test harness against the populated destination.
+
+### Shared helpers that use the route-selected DB
+- `functions/api/_telegram-notifications.ts` and `functions/_telegram-missing-requests.ts` still receive an environment with a `DB` property. The migrated title create/update handlers pass their request-selected DB in that environment before invoking these helpers. Keep this injection intact; calling either helper with the original Pages environment while Turso is enabled would split writes back to D1.
+- Telegram webhook and channel helpers are called from wrapped handlers; verify any new callsite passes the same selected DB environment.
+- `functions/api/auth/_shared.ts` opens its own selected request DB only when a caller does not pass one. Migrated handlers should continue passing the already-selected `db` to avoid extra connections.
+
+### Routes that do not need a SQL adapter
+The inspected Telegram init-data signature verifier, bot-info lookup, media-file R2 delivery, media upload storage, and public weather/theme utility endpoints do not perform application SQL operations themselves. Their auth helper calls, where present, still follow the selector through the shared auth module.
+
+### Outstanding audit boundary
+The 90-file inventory is limited to Pages Functions TypeScript. It is not proof that every scheduled task, build-time script, external worker, or connected service has been inventoried. Search those execution surfaces separately before a production cutover. Also retain end-to-end checks for helper callsites and the exact SQL semantics they rely on.
+
+**Decision unchanged:** keep the migration-control endpoints on D1 as source readers, keep D1 as production, and do not test destructive migration operations against the existing populated Turso database.
