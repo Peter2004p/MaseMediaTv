@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { json, requireOwner, type Env as AuthEnv } from "../auth/_shared";
 import { saveMediaVaultConfig } from "./_media-vault-config";
 
@@ -13,8 +14,10 @@ const telegram = async (token: string, method: string, payload?: Record<string, 
   return data.result;
 };
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  const gate = await requireOwner(request, env);
+export const onRequestPost: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireOwner(request, env, db);
   if (gate.response) return gate.response;
   if (request.headers.get("Origin") !== new URL(request.url).origin) return json({ ok:false, error:"Same-origin confirmation is required." }, 403);
   const encryptionSecret = String(env.MASE_STREAM_BOT_WEBHOOK_SECRET || "").trim();
@@ -48,12 +51,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 };
 
-export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  const gate = await requireOwner(request, env);
+export const onRequestGet: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const gate = await requireOwner(request, env, db);
   if (gate.response) return gate.response;
   const secret = String(env.MASE_STREAM_BOT_WEBHOOK_SECRET || "").trim();
   if (!secret) return json({ ok:true, configured:false });
   const row = await env.DB.prepare("SELECT bot_username,vault_title,updated_at FROM telegram_media_vault_config WHERE id=1")
     .first<{bot_username:string;vault_title:string;updated_at:string}>().catch(() => null);
   return json({ ok:true, configured:!!row, botUsername:row?.bot_username||"", vaultTitle:row?.vault_title||"", updatedAt:row?.updated_at||null });
-};
+});
