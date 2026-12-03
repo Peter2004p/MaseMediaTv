@@ -194,7 +194,7 @@ The two schedulers that call production Pages endpoints inherit the Pages reques
 
 ## Latest branch CI verification — 2026-12-03
 
-Commit `a8e10d3b6ad5e76b6fd531fc718ef00c43c38519` completed both pull-request workflows successfully:
+The latest documentation-only branch commit `cd06123b62a128d2a0127d46100e5dd088b2b6c8` completed both pull-request workflows successfully. The last code-bearing adapter commit `a8e10d3b6ad5e76b6fd531fc718ef00c43c38519` had also completed both workflows successfully:
 
 - **MaseNet Pages build:** dependency installation, Pages Functions type-check/frontend build, and `npm run test:turso-adapter` all passed.
 - **Cloudflare migration frontend build:** dependency installation, frontend build, Functions type-check, and `npm run test:turso-adapter` all passed.
