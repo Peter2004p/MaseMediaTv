@@ -28,7 +28,7 @@ const normalizeTitleType = (...values: unknown[]): "Movie" | "Drama" => {
     if (["movie", "movies", "film", "films", "feature film"].includes(type)) return "Movie";
   }
   return "Movie";
-});
+};
 export const onRequestGet: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
   const env = { ...context.env, DB: db };
   const rows = await env.DB.prepare("SELECT id,name,kind,metadata_json,created_at FROM titles ORDER BY created_at DESC").all<StoredTitle>();
