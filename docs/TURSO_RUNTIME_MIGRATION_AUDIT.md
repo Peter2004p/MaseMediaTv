@@ -79,3 +79,10 @@ application-wide database binding or production routing. Before enabling it in a
 deployed environment, confirm the Turso database has the `analytics_presence`
 table/schema and exercise the endpoint against a disposable Turso database. Do not
 enable the flag in production as part of this code change.
+
+
+## Shared route database selector
+
+`functions/_shared/turso-runtime.ts` now centralizes the per-request database choice for routes that are explicitly migrated. It returns D1 unless `TURSO_RUNTIME_ENABLED` is exactly `true`; with explicit opt-in it validates Turso credentials through the adapter, returns the Turso-backed D1-compatible facade, and exposes a `close()` callback for request cleanup. Missing credentials fail closed and never silently fall back to D1.
+
+The presence endpoint now uses this shared selector. Automated tests cover the D1 default, exact opt-in matching, missing-credential failure, Turso client creation, and client cleanup. This is migration infrastructure, not a production cutover: no global binding or production flag was changed.
