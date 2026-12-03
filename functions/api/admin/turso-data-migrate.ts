@@ -202,7 +202,7 @@ async function verifyMigration(env: MigrationEnv, client: ReturnType<typeof crea
   }
   const sourceTables = await listTables(env);
   const targetResult = await client.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '_cf_KV' ORDER BY name");
-  const targetTables = targetResult.rows.map((row) => String(row.name)).filter((name) => name !== STATE_TABLE).sort();
+  const targetTables = targetResult.rows.map((row) => String(row.name)).filter((name) => name !== STATE_TABLE && name !== CHECKSUM_STATE_TABLE).sort();
   if (JSON.stringify(sourceTables) !== JSON.stringify(targetTables)) {
     return json({ ok: false, status: "verification-schema-mismatch", sourceTables: sourceTables.length, targetTables: targetTables.length, note: "No records were changed." }, 409);
   }
