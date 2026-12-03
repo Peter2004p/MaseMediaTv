@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../_shared/turso-runtime.ts";
 import { searchPublicTelegramChannel } from "./_telegram-channel";
 import { MASENET_CURRENT_PRODUCT_KNOWLEDGE } from "../_masenet-ai-knowledge";
 import { currentAdmin, json } from "./auth/_shared";
@@ -38,10 +39,13 @@ function extractWebSources(output: Array<{type?:string;action?:{sources?:Array<{
   return [...found.entries()].slice(0,6).map(([url,title]) => title === url ? url : title + ": " + url);
 }
 
-export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
+export const onRequestPost = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async (context) => withRouteDatabase(context.env, async ({ db }) => {
+
+  const request = context.request;
+  const env = { ...context.env, DB: db };
   const body = await request.json().catch(() => ({})) as { message?: unknown; images?: Array<{data?:unknown;mimeType?:unknown}>; audios?: Array<{data?:unknown;mimeType?:unknown}>; adminMode?: boolean; viewerName?: string; history?: Array<{role?:unknown;content?:unknown}> };
   // Verify admin identity from the secure session cookie; ignore client claims for permissions.
-  const authenticatedAdmin = await currentAdmin(request, env);
+  const authenticatedAdmin = await currentAdmin(request, env, db);
   let message = String(body.message || "").split(/\n\nResponse preference:/i)[0].trim().slice(0, 2000);
   const imageInputs = Array.isArray(body.images) ? body.images.slice(0, 3).filter((x) => typeof x?.data === "string" && typeof x?.mimeType === "string" && String(x.mimeType).startsWith("image/") && String(x.data).length <= 5_000_000) as Array<{data:string;mimeType:string}> : [];
   const audioInputs = Array.isArray(body.audios) ? body.audios.slice(0, 1).filter((x) => typeof x?.data === "string" && typeof x?.mimeType === "string" && String(x.mimeType).startsWith("audio/") && String(x.data).length <= 2_800_000) as Array<{data:string;mimeType:string}> : [];
@@ -341,4 +345,4 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
             ? "I can help with the MaseNet library, playback, subtitles, Reels, themes, and site navigation. Tell me the title or task and I’ll help."
             : "I’m MaseNet Assistant. I can help with playback, subtitles, Reels, themes, and navigation. There are currently no titles available to search in the library.";
   return json({ text: fallback });
-};
+});
