@@ -216,3 +216,20 @@ Commit `a8e10d3b6ad5e76b6fd531fc718ef00c43c38519` completed both pull-request wo
 These are local/CI compatibility checks only. They do not constitute a connection to the hosted Turso service or a complete route-level test against a disposable hosted database. The latest documentation-only commit does not change application runtime behavior.
 
 **Gate status:** CI build and adapter suite passed; hosted Turso route integration remains blocked on a separate disposable database and its credentials. Production D1 remains unchanged.
+
+
+## External scheduler inventory follow-up — 2026-12-03
+
+The repository contains both a root `cron.json` and a matching `appdeploy-source/cron.json`. Each declares a `telegram-fallback` job on the five-minute schedule and names `telegramFallbackHandler`. The handler is exported from `appdeploy-source/backend/index.ts` and calls `pollTelegramOnce()`.
+
+The fallback implementation temporarily calls Telegram `deleteWebhook`, reads the saved `telegram-state` offset, polls `getUpdates`, persists the next offset, then restores the configured webhook. This is a legacy AppDeploy backend execution path, not a Cloudflare Pages scheduled handler. It uses the AppDeploy backend's `db` storage abstraction and is outside the 90-file Pages Functions inventory.
+
+**Operational status is not verifiable from this repository alone.** The presence of cron configuration and an exported handler proves that the legacy scheduler is defined in source; it does not prove that the AppDeploy deployment is still active, disabled, or receiving cron invocations. Do not assume it is inactive. Before cutover, inspect the legacy AppDeploy project's deployment/cron status and logs. If active, disable or retire this polling fallback only after confirming the Cloudflare Telegram webhook is healthy and no other live workflow depends on the legacy scheduler. Do not run the fallback manually as a test: it changes Telegram webhook state and consumes pending updates.
+
+The scheduled job is not currently Turso-adapted. Its database calls use the legacy AppDeploy `db` abstraction, so it must be treated as an independent persistence surface until its deployment is confirmed retired or separately migrated and tested. No change was made to either cron configuration or the legacy handler in this audit.
+
+### Other repository automation
+
+The migration branch has three GitHub Actions workflows: frontend build, Pages build, and a production reliability monitor scheduled every 15 minutes. The scheduled reliability workflow performs read-only HTTP checks against the production Pages health route and homepage; it does not directly access D1 or Turso. It is CI monitoring, not an application database writer. The repository's root package scripts contain build/type-check and test commands, with no additional application scheduler declared there.
+
+**Updated remaining gates:** confirm the legacy AppDeploy scheduler's deployed status; keep its DB path separate from the Pages selector unless explicitly migrated; complete hosted disposable-Turso integration and workflow/rollback testing; and verify production health/bindings before any cutover.
