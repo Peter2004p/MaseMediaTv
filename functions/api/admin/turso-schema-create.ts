@@ -96,8 +96,8 @@ export const onRequestPost = async ({
       const extra = [...actual.keys()].filter((item) => !expected.has(item));
       const changed = [...expected.keys()].filter((item) =>
         actual.has(item) &&
-        (expected.get(item) || "").replace(/\\s+/g, " ").trim().toLowerCase() !==
-        (actual.get(item) || "").replace(/\\s+/g, " ").trim().toLowerCase()
+        (expected.get(item) || "").replace(/\s+/g, " ").trim().toLowerCase() !==
+        (actual.get(item) || "").replace(/\s+/g, " ").trim().toLowerCase()
       );
       const supportTableKey = "table:telegram_support_sessions";
       const supportTableSql = "CREATE TABLE telegram_support_sessions (chat_id TEXT PRIMARY KEY, category TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT(datetime('now')))";
@@ -111,8 +111,8 @@ export const onRequestPost = async ({
         extra.length === 0 &&
         changed.length === 0 &&
         sourceSupportTable &&
-        (sourceSupportTable.sql || "").replace(/\\s+/g, " ").trim().toLowerCase() ===
-          supportTableSql.replace(/\\s+/g, " ").trim().toLowerCase() &&
+        (sourceSupportTable.sql || "").replace(/\s+/g, " ").trim().toLowerCase() ===
+          supportTableSql.replace(/\s+/g, " ").trim().toLowerCase() &&
         Number(sourceSupportCount?.row_count || 0) === 0;
       if (!onlyExpectedMissingTable) {
         return json({
@@ -143,8 +143,8 @@ export const onRequestPost = async ({
     const extra = [...actual.keys()].filter((key) => !expected.has(key));
     const changed = [...expected.keys()].filter((key) =>
       actual.has(key) &&
-      (expected.get(key) || "").replace(/\\s+/g, " ").trim().toLowerCase() !==
-      (actual.get(key) || "").replace(/\\s+/g, " ").trim().toLowerCase()
+      (expected.get(key) || "").replace(/\s+/g, " ").trim().toLowerCase() !==
+      (actual.get(key) || "").replace(/\s+/g, " ").trim().toLowerCase()
     );
 
     return json({
