@@ -1,6 +1,9 @@
+import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 interface Env{DB:D1Database;TELEGRAM_BOT_TOKEN?:string;PROMO_CRON_SECRET?:string;TELEGRAM_PROMO_CRON_SECRET?:string;TELEGRAM_MINI_APP_URL?:string;TELEGRAM_WEBAPP_URL?:string}
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
-export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
+export const onRequestPost:PagesFunction<Env>=async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
  const secrets=[env.PROMO_CRON_SECRET,env.TELEGRAM_PROMO_CRON_SECRET].map(x=>String(x||"").trim()).filter(Boolean);
  if(!secrets.length||!secrets.some(x=>request.headers.get("authorization")==="Bearer "+x))return json({ok:false,error:"Unauthorized"},401);
  if(!env.DB||!env.TELEGRAM_BOT_TOKEN)return json({ok:false,error:"Telegram bot or database is unavailable."},503);
@@ -47,4 +50,4 @@ export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
   }
   return json({ok:true,due:(due.results||[]).length,channels:(channels.results||[]).length,sent,failed,alreadySent,userAlerts,userTelegramSent,userTelegramFailed});
  }catch(e){console.error("Premiere dispatch failed",e instanceof Error?e.message:String(e));return json({ok:false,error:"Premiere notification dispatch failed."},500);}
-};
+});
