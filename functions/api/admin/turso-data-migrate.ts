@@ -8,6 +8,8 @@ type MigrationEnv = Env & {
 };
 type TableRow = { name: string };
 type ColumnRow = { name: string; pk: number };
+type ForeignKeyRow = { id: number; seq: number; table: string; from: string; to: string };
+type ForeignKeyDependency = { child: string; parent: string; column: string; parentColumn: string };
 type StateRow = { table_name: string; next_offset: number; copied_rows: number; completed: number };
 const STATE_TABLE = "_masenet_migration_state";
 const PAGE_SIZE = 200;
@@ -25,6 +27,19 @@ async function listTables(env: MigrationEnv) {
     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '_cf_KV' ORDER BY name"
   ).all<TableRow>();
   return (result.results || []).map((row) => row.name);
+}
+
+async function getForeignKeyDependencies(env: MigrationEnv, tables: string[]): Promise<ForeignKeyDependency[]> {
+  const results = await Promise.all(tables.map(async (child) => {
+    const result = await env.DB.prepare(`PRAGMA foreign_key_list(${quote(child)})`).all<ForeignKeyRow>();
+    return (result.results || []).map((row) => ({
+      child,
+      parent: String(row.table),
+      column: String(row.from),
+      parentColumn: String(row.to)
+    }));
+  }));
+  return results.flat();
 }
 
 async function getState(client: ReturnType<typeof createClient>) {
@@ -88,12 +103,36 @@ async function startMigration(env: MigrationEnv, client: ReturnType<typeof creat
 async function copyNextBatch(env: MigrationEnv, client: ReturnType<typeof createClient>) {
   const state = await getState(client);
   if (!state.length) return json({ ok: false, status: "not-initialized", note: "Initialize the empty target first." }, 409);
-  const current = state.find((row) => row.completed !== 1);
-  if (!current) {
+  const dependencies = await getForeignKeyDependencies(env, state.map((row) => row.table_name));
+  const completed = new Set(state.filter((row) => row.completed === 1).map((row) => row.table_name));
+  const pending = state.filter((row) => row.completed !== 1);
+  const current = pending.find((row) =>
+    dependencies
+      .filter((dependency) => dependency.child === row.table_name)
+      .every((dependency) => dependency.parent === row.table_name || completed.has(dependency.parent))
+  );
+  if (!current && !pending.length) {
     return json({ ok: true, status: "copy-complete", tables: state.length, completedTables: state.length, copiedRows: state.reduce((sum, row) => sum + row.copied_rows, 0) });
+  }
+  if (!current) {
+    const blocked = pending.map((row) => ({
+      table: row.table_name,
+      waitingFor: dependencies
+        .filter((dependency) => dependency.child === row.table_name && dependency.parent !== row.table_name && !completed.has(dependency.parent))
+        .map((dependency) => dependency.parent)
+    }));
+    return json({
+      ok: false,
+      status: "foreign-key-dependency-cycle",
+      completedTables: completed.size,
+      pendingTables: pending.length,
+      blocked,
+      note: "No pending table can be copied without violating a foreign-key dependency. No records were changed by this diagnostic."
+    }, 409);
   }
 
   const table = current.table_name;
+  const selfReferencing = dependencies.some((dependency) => dependency.child === table && dependency.parent === table);
   const columnsResult = await env.DB.prepare(`PRAGMA table_info(${quote(table)})`).all<ColumnRow>();
   const columns = columnsResult.results || [];
   if (!columns.length) throw new Error(`Source table metadata unavailable for ${table}.`);
@@ -107,6 +146,9 @@ async function copyNextBatch(env: MigrationEnv, client: ReturnType<typeof create
   const rows = source.results || [];
   try {
     const statements: { sql: string; args?: InValue[] }[] = [];
+    if (selfReferencing) {
+      statements.push({ sql: "PRAGMA defer_foreign_keys = ON" });
+    }
     if (rows.length) {
       const placeholders = names.map(() => "?").join(",");
       const insertSql = `INSERT INTO ${quote(table)} (${names.map(quote).join(",")}) VALUES (${placeholders})`;
@@ -129,6 +171,7 @@ async function copyNextBatch(env: MigrationEnv, client: ReturnType<typeof create
       args: [nextOffset, rows.length, isComplete ? 1 : 0, table]
     });
     // All inserts and the progress update commit atomically in one HTTP batch.
+    // A table is eligible only after every referenced parent table is complete.
     await client.batch(statements, "write");
     const completedTables = state.filter((row) => row.completed === 1).length + (isComplete ? 1 : 0);
     const copiedRows = state.reduce((sum, row) => sum + row.copied_rows, 0) + rows.length;
@@ -146,7 +189,8 @@ async function copyNextBatch(env: MigrationEnv, client: ReturnType<typeof create
     });
   } catch (error) {
     // client.batch is atomic; failed inserts leave the saved offset unchanged.
-    throw error;
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Copy failed for table ${table}: ${detail}`);
   }
 }
 
@@ -157,10 +201,11 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: Mi
 <style>:root{color-scheme:dark;background:#080a09;color:#f4f0e8;font-family:Inter,system-ui,sans-serif}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;box-sizing:border-box}main{width:min(100%,560px);padding:28px;border:1px solid #ffffff24;border-radius:22px;background:#111512}h1{font-size:23px}p{color:#c0c2bb;line-height:1.6}.warning{color:#e6c98e}button{width:100%;padding:14px;border:0;border-radius:12px;margin-top:10px;font-size:15px;font-weight:700;background:#d8c18a;color:#17140e}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#d8c18a}</style></head>
 <body><main><h1>MaseNet · D1 → Turso data transfer</h1><p class="warning">This tool must only be used during the approved maintenance window. All normal site traffic is blocked while maintenance is ON.</p>
 <p>It copies records in resumable batches of 200, preserves source primary keys and binary values, and stores progress separately from application tables. It never deletes or modifies D1 records.</p>
-<p id="mode">Checking migration safeguards…</p><button id="start">Initialize empty Turso target</button><button id="copy" disabled>Copy next batch</button><pre id="result" aria-live="polite"></pre></main>
+<p id="mode">Checking migration safeguards…</p><button id="start">Initialize empty Turso target</button><button id="diagnose">Diagnose foreign keys (read-only)</button><button id="copy" disabled>Copy next batch</button><pre id="result" aria-live="polite"></pre></main>
 <script>
-const mode=document.getElementById("mode"),start=document.getElementById("start"),copy=document.getElementById("copy"),result=document.getElementById("result");
+const mode=document.getElementById("mode"),start=document.getElementById("start"),diagnose=document.getElementById("diagnose"),copy=document.getElementById("copy"),result=document.getElementById("result");
 async function call(action){const r=await fetch(location.pathname,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,confirm:"MASENET_COPY_D1_TO_TURSO"})});const data=await r.json();result.textContent=JSON.stringify(data,null,2);if(!r.ok||!data.ok)throw new Error(data.status||"Request failed");return data}
+diagnose.addEventListener("click",async()=>{diagnose.disabled=true;try{const d=await call("diagnose");mode.textContent="Read-only foreign-key diagnostic complete. Review the result before resuming.";copy.disabled=true;}catch(e){mode.textContent="Diagnostic failed: "+String(e);}finally{diagnose.disabled=false}});
 start.addEventListener("click",async()=>{if(!confirm("Initialize the empty Turso target for migration? This does not copy or delete application records."))return;start.disabled=true;try{const d=await call("start");copy.disabled=false;mode.textContent=d.status==="initialized"?"Ready. Maintenance must remain ON.":"Review the result."; }catch(e){mode.textContent=String(e);start.disabled=false}});
 copy.addEventListener("click",async()=>{copy.disabled=true;start.disabled=true;try{let d=await call("copy");while(d.status==="batch-copied"){mode.textContent="Copying "+d.table+" · "+d.copiedRows+" rows · "+d.completedTables+"/"+d.totalTables+" tables";await new Promise(resolve=>setTimeout(resolve,120));d=await call("copy")}mode.textContent=d.status==="copy-complete"?"All table batches copied. Run the read-only row-count preflight next.":"Migration stopped: "+d.status;copy.disabled=d.status!=="copy-complete";}catch(e){mode.textContent="Paused safely: "+String(e)+". Use Copy next batch to resume after reviewing the error.";copy.disabled=false}});
 mode.textContent="Owner authentication passed. Confirm MASENET_MAINTENANCE_MODE is ON in Cloudflare before starting.";
@@ -184,7 +229,32 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: M
   if (!url || !authToken) return json({ ok: false, status: "not-configured" }, 503);
   const client = createClient({ url, authToken });
   try {
-    return body.action === "start" ? await startMigration(env, client) : await copyNextBatch(env, client);
+    if (body.action === "start") return await startMigration(env, client);
+    if (body.action === "diagnose") {
+      const state = await getState(client);
+      const dependencies = await getForeignKeyDependencies(env, state.map((row) => row.table_name));
+      const completed = new Set(state.filter((row) => row.completed === 1).map((row) => row.table_name));
+      const pending = state.filter((row) => row.completed !== 1);
+      const eligibleNext = pending.find((row) => dependencies
+        .filter((dependency) => dependency.child === row.table_name)
+        .every((dependency) => dependency.parent === row.table_name || completed.has(dependency.parent)));
+      return json({
+        ok: true,
+        status: "foreign-key-diagnostic",
+        readOnly: true,
+        tables: state.length,
+        completedTables: completed.size,
+        pendingTables: pending.length,
+        dependencies,
+        eligibleNextTable: eligibleNext?.table_name ?? null,
+        blockedTables: pending.filter((row) => row.table_name !== eligibleNext?.table_name).map((row) => ({
+          table: row.table_name,
+          waitingFor: dependencies.filter((dependency) => dependency.child === row.table_name && dependency.parent !== row.table_name && !completed.has(dependency.parent)).map((dependency) => dependency.parent)
+        })),
+        note: "Read-only diagnosis. No application records or migration progress were changed."
+      });
+    }
+    return await copyNextBatch(env, client);
   } catch (error) {
     const message = (error instanceof Error ? error.message : String(error)).replace(/(libsql:\/\/[^\s]+|https?:\/\/[^\s]+|Bearer\s+\S+)/gi, "[redacted]").slice(0, 220);
     console.error("MaseNet D1 to Turso migration batch failed", { message });
