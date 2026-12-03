@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../../../_shared/turso-runtime.ts";
 interface Env {
   DB?: D1Database;
   TELEGRAM_BOT_TOKEN?: string;
@@ -11,7 +12,9 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
-export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => {
+export const onRequestPost = async (context: { request: Request; env: Env }) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
   // Match the scheduled dispatcher's shared secret contract. Cloudflare's cron
   // Worker uses PROMO_CRON_SECRET; TELEGRAM_PROMO_CRON_SECRET remains supported
   // for existing manual/admin integrations.
@@ -91,6 +94,6 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
       detail: error instanceof Error ? error.message.slice(0, 180) : "Unknown error"
     }, 500);
   }
-};
+});
 
 export const onRequestGet = async () => json({ ok: false, error: "Use the diagnostic page and submit the secret in a POST header." }, 405);
