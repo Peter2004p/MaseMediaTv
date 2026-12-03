@@ -195,7 +195,9 @@ export const onRequestPost: PagesFunction<LaunchEnv> = async (context) => withRo
   });
 });
 
-export const onRequestGet: PagesFunction<LaunchEnv> = async ({ request, env }) => {
+export const onRequestGet: PagesFunction<LaunchEnv> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
   const gate = await requireOwner(request, env, db);
   if (gate.response) return gate.response;
   return json({ service: "MaseNet Telegram launch broadcast", requiredPosts: 4, requiredSecrets: ["TELEGRAM_BOT_TOKEN"], destinations: "active registered channels and official MaseMediaTv/MoonDramaC channels" });
