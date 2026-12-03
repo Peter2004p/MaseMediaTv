@@ -1,7 +1,7 @@
 import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
 import { Env, currentAdmin, json, cookie, sha256 } from "./_shared";
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => withRouteDatabase(env, async ({ db }) => {
-  const admin = await currentAdmin(request, env);
+  const admin = await currentAdmin(request, env, db);
   if (admin) return json({ user: { userId: admin.id, email: admin.email, provider: "google", role: admin.role } });
   const token = cookie(request, "masetv_user_session");
   if (!token) return json({ user: null });
