@@ -186,13 +186,13 @@ export const onRequestPost = async ({
       status: missing.length || extra.length || changed.length ? "verification-failed" : "schema-created",
       source: { tables: tables.length, indexes: indexes.length },
       target: {
+        name: testMode ? "isolated-test-database" : "configured-turso-database",
         tables: created.filter((row) => row.type === "table").length,
         indexes: created.filter((row) => row.type === "index").length
       },
       differences: { missing, extra, changed },
       recordsCopied: false,
       additiveRepair,
-      target: testMode ? "isolated-test-database" : "configured-turso-database",
       note: "Only DDL was applied. No application records were read or copied. D1 remains the active application database."
     });
   } catch {
