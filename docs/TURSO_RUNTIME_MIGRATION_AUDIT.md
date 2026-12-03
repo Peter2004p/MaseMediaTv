@@ -86,3 +86,16 @@ enable the flag in production as part of this code change.
 `functions/_shared/turso-runtime.ts` now centralizes the per-request database choice for routes that are explicitly migrated. It returns D1 unless `TURSO_RUNTIME_ENABLED` is exactly `true`; with explicit opt-in it validates Turso credentials through the adapter, returns the Turso-backed D1-compatible facade, and exposes a `close()` callback for request cleanup. Missing credentials fail closed and never silently fall back to D1.
 
 The presence endpoint now uses this shared selector through `withRouteDatabase()`, which owns the request-scoped lifecycle and closes the selected client in a `finally` block even when route logic throws. Automated tests cover the D1 default, exact opt-in matching, missing-credential failure, Turso client creation, and cleanup after both successful and failed operations. This is migration infrastructure, not a production cutover: no global binding or production flag was changed.
+
+## Middleware authentication boundary — confirmed blocker
+
+A direct inspection of `functions/_middleware.ts` confirms that middleware itself is part of the identity migration boundary. It currently queries D1 for both:
+
+- `admin_sessions` joined to `admins` and `admin_roles` before allowing admin dashboard reads during maintenance;
+- `site_user_sessions` joined to `site_users`, then reads and updates `telegram_access_reviews` to enforce Telegram account restrictions on API requests.
+
+Consequently, migrating Google/Telegram session writers or `auth/me` without migrating middleware in the same coordinated group would split session state across databases. The middleware must use the same request-scoped database selection and guaranteed cleanup as the corresponding session writers/readers. Its maintenance-mode fail-closed behavior and role checks must remain unchanged. The maintenance exemptions for OAuth and migration diagnostics must not become a general bypass.
+
+The route files inspected for this boundary are `functions/_middleware.ts`, `functions/api/auth/google.ts`, `functions/api/auth/google/callback.ts`, `functions/api/auth/logout.ts`, `functions/api/auth/me.ts`, `functions/api/auth/native/exchange.ts`, `functions/api/auth/telegram.ts`, and `functions/api/telegram/enter.ts`. Google callback and Telegram entry also depend on short-lived native codes and fresh membership/access verification, so these records must remain transactionally consistent with the resulting session.
+
+**Current decision:** keep every identity/session route and middleware on D1 until a single reviewed migration change covers the complete identity boundary and has integration coverage. The existing shared authorization helper's optional database parameter is preparation only; no identity route has opted into Turso.
