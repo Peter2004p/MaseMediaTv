@@ -67,6 +67,9 @@ const MAINTENANCE_API_EXEMPT_PATHS = new Set([
   "/api/admin/turso-schema-create",
   "/api/admin/turso-data-preflight",
   "/api/admin/turso-data-migrate",
+  // Read-only readiness checks; the Turso route independently requires owner auth.
+  "/api/_health",
+  "/api/admin/turso-check",
 ]);
 
 const REVERIFICATION_EXEMPT_PATHS = new Set([
