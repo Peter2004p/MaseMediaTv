@@ -24,8 +24,7 @@ async function ensureTable(db: D1Database) {
   await db.prepare("CREATE INDEX IF NOT EXISTS idx_title_events_analytics ON title_user_events(event_type,created_at DESC)").run();
 }
 
-export const onRequestPost = async (context: { request: Request; env: AnalyticsEnv }) => withRouteDatabase(context.env, async (context) => withRouteDatabase(context.env, async ({ db }) => {
-
+export const onRequestPost = async (context: { request: Request; env: AnalyticsEnv }) => withRouteDatabase(context.env, async ({ db }) => {
   const request = context.request;
   const env = { ...context.env, DB: db };
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -80,8 +79,7 @@ export const onRequestPost = async (context: { request: Request; env: AnalyticsE
   }
 };
 
-export const onRequestGet = async (context: { request: Request; env: AnalyticsEnv }) => withRouteDatabase(context.env, async (context) => withRouteDatabase(context.env, async ({ db }) => {
-
+export const onRequestGet = async (context: { request: Request; env: AnalyticsEnv }) => withRouteDatabase(context.env, async ({ db }) => {
   const request = context.request;
   const env = { ...context.env, DB: db };
   const gate = await requireAdmin(request, env, db);
