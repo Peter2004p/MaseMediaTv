@@ -97,6 +97,15 @@ test("bind normalizes booleans to SQLite integers", async () => {
   assert.deepEqual(client.calls.execute[0].args, [1, "p1"]);
 });
 
+
+test("bind accepts ArrayBuffer views and forwards their exact bytes", async () => {
+  const client = fakeClient({ executeResults: [result([], 1)] });
+  const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
+  const bytes = new Uint8Array([9, 4, 7, 2]);
+  await db.prepare("INSERT INTO blobs(payload) VALUES (?)").bind(new DataView(bytes.buffer, 1, 2)).run();
+  assert.deepEqual([...client.calls.execute[0].args[0]], [4, 7]);
+});
+
 test("bind rejects unsupported values instead of forwarding invalid SQL arguments", () => {
   const client = fakeClient();
   const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
