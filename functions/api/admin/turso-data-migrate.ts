@@ -11,7 +11,7 @@ type ColumnRow = { name: string; pk: number };
 type StateRow = { table_name: string; next_offset: number; copied_rows: number; completed: number };
 const STATE_TABLE = "_masenet_migration_state";
 const PAGE_SIZE = 200;
-const quote = (value: string) => '"' + value.replace(/"/g, '""') + "'";
+const quote = (value: string) => '"' + value.replace(/"/g, '""') + '"';
 const maintenanceEnabled = (env: MigrationEnv) =>
   ["1", "true", "on"].includes((env.MASENET_MAINTENANCE_MODE || "").trim().toLowerCase());
 
@@ -57,7 +57,7 @@ async function startMigration(env: MigrationEnv, client: ReturnType<typeof creat
   );
   if (stateExists.rows.length) {
     const state = await getState(client);
-    return json({ ok: false, status: "already-initialized", tables: state.length, completedTables: state.filter((row) => row.completed === 1).length, copiedRows: state.reduce((sum, row) => sum + row.copied_rows, 0), note: "Resume with the Copy next batch action; do not initialize again." }, 409);
+    return json({ ok: true, status: "already-initialized", tables: state.length, completedTables: state.filter((row) => row.completed === 1).length, copiedRows: state.reduce((sum, row) => sum + row.copied_rows, 0), note: "Existing migration progress found. Resume with Copy next batch; do not initialize again." });
   }
 
   // Confirm every application table in Turso is empty before creating migration state.
@@ -177,7 +177,7 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: M
   if (denied) return denied;
   if (!maintenanceEnabled(env)) return json({ ok: false, status: "maintenance-required", note: "Set MASENET_MAINTENANCE_MODE=on before any data transfer. No records were changed." }, 409);
   const origin = request.headers.get("Origin");
-  if (origin && origin !== new URL(request.url).origin) return json({ ok: false, status: "origin-rejected" }, 403);
+  if (origin !== new URL(request.url).origin) return json({ ok: false, status: "origin-rejected" }, 403);
   let body: { action?: string; confirm?: string };
   try { body = await request.json() as { action?: string; confirm?: string }; }
   catch { return json({ ok: false, status: "invalid-json" }, 400); }
