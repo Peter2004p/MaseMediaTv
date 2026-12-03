@@ -14,7 +14,7 @@ const schemaSql = `
   WHERE (
     type = 'table'
     AND name NOT LIKE 'sqlite_%'
-    AND name <> '_cf_KV'
+    AND name NOT IN ('_cf_KV','_masenet_migration_state')
   ) OR (
     type = 'index'
     AND sql IS NOT NULL

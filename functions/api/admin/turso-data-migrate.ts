@@ -1,0 +1,197 @@
+import { createClient, type InValue } from "@libsql/client/web";
+import { json, requireOwner, type Env } from "../auth/_shared";
+
+type MigrationEnv = Env & {
+  TURSO_URL?: string;
+  TURSO_AUTH_TOKEN?: string;
+  MASENET_MAINTENANCE_MODE?: string;
+};
+type TableRow = { name: string };
+type ColumnRow = { name: string; pk: number };
+type StateRow = { table_name: string; next_offset: number; copied_rows: number; completed: number };
+const STATE_TABLE = "_masenet_migration_state";
+const PAGE_SIZE = 200;
+const quote = (value: string) => '"' + value.replace(/"/g, '""') + '"';
+const maintenanceEnabled = (env: MigrationEnv) =>
+  ["1", "true", "on"].includes((env.MASENET_MAINTENANCE_MODE || "").trim().toLowerCase());
+
+async function ownerGate(request: Request, env: MigrationEnv) {
+  const gate = await requireOwner(request, env);
+  return gate.response;
+}
+
+async function listTables(env: MigrationEnv) {
+  const result = await env.DB.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '_cf_KV' ORDER BY name"
+  ).all<TableRow>();
+  return (result.results || []).map((row) => row.name);
+}
+
+async function getState(client: ReturnType<typeof createClient>) {
+  const result = await client.execute(
+    `SELECT table_name,next_offset,copied_rows,completed FROM ${quote(STATE_TABLE)} ORDER BY table_name`
+  );
+  return result.rows.map((row) => ({
+    table_name: String(row.table_name),
+    next_offset: Number(row.next_offset),
+    copied_rows: Number(row.copied_rows),
+    completed: Number(row.completed)
+  })) as StateRow[];
+}
+
+async function startMigration(env: MigrationEnv, client: ReturnType<typeof createClient>) {
+  const tables = await listTables(env);
+  if (tables.length !== 74) return json({ ok: false, status: "source-schema-unexpected", tableCount: tables.length }, 409);
+
+  const targetTablesResult = await client.execute(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name <> '_cf_KV' ORDER BY name"
+  );
+  const targetTables = targetTablesResult.rows.map((row) => String(row.name)).filter((name) => name !== STATE_TABLE).sort();
+  if (JSON.stringify(tables) !== JSON.stringify(targetTables)) {
+    return json({ ok: false, status: "schema-mismatch", sourceTables: tables.length, targetTables: targetTables.length }, 409);
+  }
+
+  const stateExists = await client.execute(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name=?"
+    , [STATE_TABLE]
+  );
+  if (stateExists.rows.length) {
+    const state = await getState(client);
+    return json({ ok: true, status: "already-initialized", tables: state.length, completedTables: state.filter((row) => row.completed === 1).length, copiedRows: state.reduce((sum, row) => sum + row.copied_rows, 0), note: "Existing migration progress found. Resume with Copy next batch; do not initialize again." });
+  }
+
+  // Confirm every application table in Turso is empty before creating migration state.
+  for (let offset = 0; offset < tables.length; offset += 3) {
+    const batch = tables.slice(offset, offset + 3);
+    const sql = batch.map((table) =>
+      `SELECT '${table.replace(/'/g, "''")}' AS table_name, COUNT(*) AS row_count FROM ${quote(table)}`
+    ).join(" UNION ALL ");
+    const counts = await client.execute(sql);
+    const nonEmpty = counts.rows.filter((row) => Number(row.row_count) !== 0);
+    if (nonEmpty.length) {
+      return json({ ok: false, status: "target-not-empty", tables: nonEmpty.map((row) => String(row.table_name)), note: "No migration state was created and no application rows were changed." }, 409);
+    }
+  }
+
+  const tx = await client.transaction("write");
+  try {
+    await tx.execute(`CREATE TABLE ${quote(STATE_TABLE)} (table_name TEXT PRIMARY KEY, next_offset INTEGER NOT NULL DEFAULT 0, copied_rows INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT (datetime('now')))`);
+    for (const table of tables) {
+      await tx.execute({
+        sql: `INSERT INTO ${quote(STATE_TABLE)} (table_name,next_offset,copied_rows,completed) VALUES (?,0,0,0)`,
+        args: [table]
+      });
+    }
+    await tx.commit();
+  } catch (error) {
+    await tx.rollback();
+    throw error;
+  }
+  return json({ ok: true, status: "initialized", tables: tables.length, pageSize: PAGE_SIZE, note: "Only migration progress metadata was created. Application rows are still untouched." });
+}
+
+async function copyNextBatch(env: MigrationEnv, client: ReturnType<typeof createClient>) {
+  const state = await getState(client);
+  if (!state.length) return json({ ok: false, status: "not-initialized", note: "Initialize the empty target first." }, 409);
+  const current = state.find((row) => row.completed !== 1);
+  if (!current) {
+    return json({ ok: true, status: "copy-complete", tables: state.length, completedTables: state.length, copiedRows: state.reduce((sum, row) => sum + row.copied_rows, 0) });
+  }
+
+  const table = current.table_name;
+  const columnsResult = await env.DB.prepare(`PRAGMA table_info(${quote(table)})`).all<ColumnRow>();
+  const columns = columnsResult.results || [];
+  if (!columns.length) throw new Error(`Source table metadata unavailable for ${table}.`);
+  const primaryKey = columns.filter((column) => Number(column.pk) > 0).sort((a, b) => a.pk - b.pk);
+  if (!primaryKey.length) throw new Error(`Refusing to copy table without a primary key: ${table}.`);
+  const names = columns.map((column) => column.name);
+  const orderBy = primaryKey.map((column) => quote(column.name)).join(",");
+  const source = await env.DB.prepare(
+    `SELECT * FROM ${quote(table)} ORDER BY ${orderBy} LIMIT ? OFFSET ?`
+  ).bind(PAGE_SIZE, current.next_offset).all<Record<string, unknown>>();
+  const rows = source.results || [];
+  const tx = await client.transaction("write");
+  try {
+    if (rows.length) {
+      const placeholders = names.map(() => "?").join(",");
+      const insertSql = `INSERT INTO ${quote(table)} (${names.map(quote).join(",")}) VALUES (${placeholders})`;
+      for (const row of rows) {
+        const args = names.map((name) => {
+          const value = row[name];
+          if (value === undefined) return null;
+          if (typeof value === "boolean") return value ? 1 : 0;
+          if (value instanceof ArrayBuffer || value instanceof Uint8Array) return value as InValue;
+          if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "bigint") return value as InValue;
+          throw new Error(`Unsupported SQLite value type in ${table}.`);
+        });
+        await tx.execute({ sql: insertSql, args });
+      }
+    }
+    const nextOffset = current.next_offset + rows.length;
+    const isComplete = rows.length < PAGE_SIZE;
+    await tx.execute({
+      sql: `UPDATE ${quote(STATE_TABLE)} SET next_offset=?,copied_rows=copied_rows+?,completed=?,updated_at=datetime('now') WHERE table_name=?`,
+      args: [nextOffset, rows.length, isComplete ? 1 : 0, table]
+    });
+    await tx.commit();
+    const completedTables = state.filter((row) => row.completed === 1).length + (isComplete ? 1 : 0);
+    const copiedRows = state.reduce((sum, row) => sum + row.copied_rows, 0) + rows.length;
+    return json({
+      ok: true,
+      status: "batch-copied",
+      table,
+      batchRows: rows.length,
+      tableRowsCopied: nextOffset,
+      completedTables,
+      totalTables: state.length,
+      copiedRows,
+      nextAction: "copy",
+      note: "D1 remains the source of truth. Keep maintenance enabled until final verification succeeds."
+    });
+  } catch (error) {
+    await tx.rollback();
+    throw error;
+  }
+}
+
+export const onRequestGet = async ({ request, env }: { request: Request; env: MigrationEnv }) => {
+  const denied = await ownerGate(request, env);
+  if (denied) return denied;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MaseNet · Database transfer</title>
+<style>:root{color-scheme:dark;background:#080a09;color:#f4f0e8;font-family:Inter,system-ui,sans-serif}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;box-sizing:border-box}main{width:min(100%,560px);padding:28px;border:1px solid #ffffff24;border-radius:22px;background:#111512}h1{font-size:23px}p{color:#c0c2bb;line-height:1.6}.warning{color:#e6c98e}button{width:100%;padding:14px;border:0;border-radius:12px;margin-top:10px;font-size:15px;font-weight:700;background:#d8c18a;color:#17140e}button:disabled{opacity:.5}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#d8c18a}</style></head>
+<body><main><h1>MaseNet · D1 → Turso data transfer</h1><p class="warning">This tool must only be used during the approved maintenance window. All normal site traffic is blocked while maintenance is ON.</p>
+<p>It copies records in resumable batches of 200, preserves source primary keys and binary values, and stores progress separately from application tables. It never deletes or modifies D1 records.</p>
+<p id="mode">Checking migration safeguards…</p><button id="start">Initialize empty Turso target</button><button id="copy" disabled>Copy next batch</button><pre id="result" aria-live="polite"></pre></main>
+<script>
+const mode=document.getElementById("mode"),start=document.getElementById("start"),copy=document.getElementById("copy"),result=document.getElementById("result");
+async function call(action){const r=await fetch(location.pathname,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,confirm:"MASENET_COPY_D1_TO_TURSO"})});const data=await r.json();result.textContent=JSON.stringify(data,null,2);if(!r.ok||!data.ok)throw new Error(data.status||"Request failed");return data}
+start.addEventListener("click",async()=>{if(!confirm("Initialize the empty Turso target for migration? This does not copy or delete application records."))return;start.disabled=true;try{const d=await call("start");copy.disabled=false;mode.textContent=d.status==="initialized"?"Ready. Maintenance must remain ON.":"Review the result."; }catch(e){mode.textContent=String(e);start.disabled=false}});
+copy.addEventListener("click",async()=>{copy.disabled=true;start.disabled=true;try{let d=await call("copy");while(d.status==="batch-copied"){mode.textContent="Copying "+d.table+" · "+d.copiedRows+" rows · "+d.completedTables+"/"+d.totalTables+" tables";await new Promise(resolve=>setTimeout(resolve,120));d=await call("copy")}mode.textContent=d.status==="copy-complete"?"All table batches copied. Run the read-only row-count preflight next.":"Migration stopped: "+d.status;copy.disabled=d.status!=="copy-complete";}catch(e){mode.textContent="Paused safely: "+String(e)+". Use Copy next batch to resume after reviewing the error.";copy.disabled=false}});
+mode.textContent="Owner authentication passed. Confirm MASENET_MAINTENANCE_MODE is ON in Cloudflare before starting.";
+</script></body></html>`;
+  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+};
+
+export const onRequestPost = async ({ request, env }: { request: Request; env: MigrationEnv }) => {
+  const denied = await ownerGate(request, env);
+  if (denied) return denied;
+  if (!maintenanceEnabled(env)) return json({ ok: false, status: "maintenance-required", note: "Set MASENET_MAINTENANCE_MODE=on before any data transfer. No records were changed." }, 409);
+  const origin = request.headers.get("Origin");
+  if (origin !== new URL(request.url).origin) return json({ ok: false, status: "origin-rejected" }, 403);
+  let body: { action?: string; confirm?: string };
+  try { body = await request.json() as { action?: string; confirm?: string }; }
+  catch { return json({ ok: false, status: "invalid-json" }, 400); }
+  if (body.confirm !== "MASENET_COPY_D1_TO_TURSO") return json({ ok: false, status: "confirmation-required" }, 400);
+  if (!["start", "copy"].includes(body.action || "")) return json({ ok: false, status: "invalid-action" }, 400);
+  const url = env.TURSO_URL?.trim();
+  const authToken = env.TURSO_AUTH_TOKEN?.trim();
+  if (!url || !authToken) return json({ ok: false, status: "not-configured" }, 503);
+  const client = createClient({ url, authToken });
+  try {
+    return body.action === "start" ? await startMigration(env, client) : await copyNextBatch(env, client);
+  } catch (error) {
+    const message = (error instanceof Error ? error.message : String(error)).replace(/(libsql:\/\/[^\s]+|https?:\/\/[^\s]+|Bearer\s+\S+)/gi, "[redacted]").slice(0, 220);
+    console.error("MaseNet D1 to Turso migration batch failed", { message });
+    return json({ ok: false, status: "batch-failed", error: message, note: "The current transaction was rolled back. D1 was not modified. Review before resuming." }, 503);
+  } finally { client.close(); }
+};

@@ -66,6 +66,7 @@ const MAINTENANCE_API_EXEMPT_PATHS = new Set([
   "/api/admin/turso-schema-check",
   "/api/admin/turso-schema-create",
   "/api/admin/turso-data-preflight",
+  "/api/admin/turso-data-migrate",
 ]);
 
 const REVERIFICATION_EXEMPT_PATHS = new Set([
