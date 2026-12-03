@@ -129,6 +129,12 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
     (env.MASENET_MAINTENANCE_MODE || "").trim().toLowerCase()
   );
   const url = new URL(request.url);
+  // Google OAuth start/callback validate state, identity, and admin role in
+  // their own handler. A stale Telegram user cookie must not prevent an admin
+  // from starting or completing sign-in when the Telegram review lookup fails.
+  const oauthPath = url.pathname === "/api/auth/google" || url.pathname === "/api/auth/google/callback";
+  if (!maintenanceMode && oauthPath) return next();
+
   // Ordinary public pages and assets do not need a database connection when
   // maintenance is off. API requests and maintenance access still use the
   // selected runtime database for session and restriction checks.
