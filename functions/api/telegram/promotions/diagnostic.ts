@@ -1,6 +1,6 @@
+import type { TursoRuntimeEnv } from "../../../_shared/turso-runtime.ts";
 import { withRouteDatabase } from "../../../_shared/turso-runtime.ts";
-interface Env {
-  DB?: D1Database;
+interface Env extends TursoRuntimeEnv {
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_PROMO_CRON_SECRET?: string;
   PROMO_CRON_SECRET?: string;
