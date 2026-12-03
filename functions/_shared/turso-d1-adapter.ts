@@ -20,6 +20,9 @@ function normalizeSqlValue(value: unknown): SqlValue {
     value instanceof ArrayBuffer ||
     value instanceof Uint8Array
   ) return value;
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+  }
   throw new TypeError("Unsupported SQL binding value. Use null, string, number, bigint, boolean, ArrayBuffer, or Uint8Array.");
 }
 
