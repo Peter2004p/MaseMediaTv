@@ -49,7 +49,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => withRouteDat
   } catch (error) {
     return json({ ok:false, error:error instanceof Error ? error.message : "Telegram setup verification failed." }, 502);
   }
-};
+});
 
 export const onRequestGet: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
   const request = context.request;
