@@ -59,6 +59,15 @@ function sessionCookie(request: Request): string | null {
   return null;
 }
 
+// These endpoints remain reachable during maintenance because each handler
+// independently enforces owner/admin authentication. All other API and page
+// requests receive the maintenance response.
+const MAINTENANCE_API_EXEMPT_PATHS = new Set([
+  "/api/admin/turso-schema-check",
+  "/api/admin/turso-schema-create",
+  "/api/admin/turso-data-preflight",
+]);
+
 const REVERIFICATION_EXEMPT_PATHS = new Set([
   "/api/telegram/review-status",
   "/api/telegram/access-status",
@@ -70,9 +79,15 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
   const maintenanceMode = ["1", "true", "on"].includes(
     (env.MASENET_MAINTENANCE_MODE || "").trim().toLowerCase()
   );
-  if (maintenanceMode) return maintenanceResponse(request);
-
   const url = new URL(request.url);
+  if (maintenanceMode) {
+    // Only explicitly listed migration diagnostics may pass through; their
+    // route handlers still perform owner authentication before returning data.
+    if (url.pathname.startsWith("/api/") && MAINTENANCE_API_EXEMPT_PATHS.has(url.pathname)) {
+      return next();
+    }
+    return maintenanceResponse(request);
+  }
   if (!url.pathname.startsWith("/api/")) return next();
 
   const token = sessionCookie(request);
