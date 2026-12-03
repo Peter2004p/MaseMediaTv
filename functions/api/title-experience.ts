@@ -156,11 +156,11 @@ export const onRequestGet: PagesFunction<ExperienceEnv> = async ({request,env}) 
     }).sort((a,b)=>b.score-a.score);
     return json({recommendations:ranked.slice(0,24),basedOnEvents:(events.results||[]).length,preferences:{languages:languagePrefs,genres:preferred}});
   } catch { return json({error:"Movie experience data is temporarily unavailable."},503); }
-};
-export const onRequestPost: PagesFunction<ExperienceEnv> = async ({request,env}) => {
+});
+export const onRequestPost: PagesFunction<ExperienceEnv> = async ({request,env}) => withRouteDatabase(env, async ({ db }) => {
   try {
     await ensureTables(db);
-    const userId=await userIdFor(request,env);
+    const userId=await userIdFor(request,env,db);
     if(!userId) return json({error:"Sign in to save your preferences, activity, or review."},401);
     const raw=await request.text(); if(raw.length>8000) return json({error:"Request is too large."},413);
     let body:Record<string,unknown>; try{body=JSON.parse(raw)}catch{return json({error:"Invalid JSON."},400)}
