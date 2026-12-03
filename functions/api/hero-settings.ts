@@ -1,3 +1,4 @@
+import { withRouteDatabase } from "../_shared/turso-runtime.ts";
 import { Env, json, requireAdmin } from "./auth/_shared";
 
 type HeroSettings = {
@@ -25,14 +26,17 @@ function clean(input: unknown): HeroSettings {
     showHero: typeof value.showHero === "boolean" ? value.showHero : defaults.showHero
   };
 }
-export const onRequestGet: PagesFunction<Env> = async ({ env }) => {
+export const onRequestGet: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const env = { ...context.env, DB: db };
   const row = await env.DB.prepare("SELECT value_json FROM site_settings WHERE key='hero_settings'").first<{value_json:string}>();
   let settings = defaults;
   try { if (row?.value_json) settings = { ...defaults, ...clean(JSON.parse(row.value_json)) }; } catch {}
   return json({ settings });
-};
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  const auth = await requireAdmin(request, env);
+});
+export const onRequestPost: PagesFunction<Env> = async (context) => withRouteDatabase(context.env, async ({ db }) => {
+  const request = context.request;
+  const env = { ...context.env, DB: db };
+  const auth = await requireAdmin(request, env, db);
   if (auth.response) return auth.response;
   const body = await request.json().catch(() => ({})) as { settings?: unknown };
   if (!body.settings || typeof body.settings !== "object" || Array.isArray(body.settings))
@@ -47,4 +51,4 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   await env.DB.prepare("INSERT INTO site_settings(key,value_json,updated_at) VALUES('hero_settings',?,datetime('now')) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=datetime('now')")
     .bind(JSON.stringify(settings)).run();
   return json({ ok: true, settings });
-};
+});
