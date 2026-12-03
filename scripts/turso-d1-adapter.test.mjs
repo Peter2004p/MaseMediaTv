@@ -54,6 +54,21 @@ test("first returns null for empty rows and supports a selected column", async (
   assert.equal(await db.prepare("SELECT COUNT(*) AS total").first("total"), 7);
 });
 
+
+test("first reads rows returned by INSERT RETURNING", async () => {
+  const client = fakeClient({ executeResults: [result([{ id: 73 }], 1, 73n)] });
+  const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
+  const row = await db.prepare("INSERT OR IGNORE INTO support_escalations(issue_hash) VALUES (?) RETURNING id").bind("hash").first();
+  assert.deepEqual(row, { id: 73 });
+  assert.equal(client.calls.execute[0].sql.includes("RETURNING id"), true);
+});
+
+test("first returns null when a requested column is absent", async () => {
+  const client = fakeClient({ executeResults: [result([{ other: "value" }])] });
+  const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
+  assert.equal(await db.prepare("SELECT other FROM example").first("missing"), null);
+});
+
 test("run maps affected rows and insert row id", async () => {
   const client = fakeClient({ executeResults: [result([], 1, 42n)] });
   const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
