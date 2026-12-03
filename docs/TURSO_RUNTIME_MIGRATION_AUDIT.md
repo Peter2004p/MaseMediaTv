@@ -209,3 +209,13 @@ These are local/CI compatibility checks only. They do not constitute a connectio
 The migration branch has three GitHub Actions workflows: frontend build, Pages build, and a production reliability monitor scheduled every 15 minutes. The scheduled reliability workflow performs read-only HTTP checks against the production Pages health route and homepage; it does not directly access D1 or Turso. It is CI monitoring, not an application database writer. The repository's root package scripts contain build/type-check and test commands, with no additional application scheduler declared there.
 
 **Remaining gates:** complete hosted disposable-Turso integration and workflow/rollback testing; then verify production health and bindings before any cutover.
+
+## Adapter `exec()` compatibility follow-up — 2026-12-03
+
+The adapter currently implements `exec(sql)` as one libSQL `execute()` call and returns a D1-style count of one for a non-empty statement. It does not split or execute multiple SQL statements in one call.
+
+A targeted source scan of the principal migrated Pages handlers (middleware, authentication/session routes, title CRUD, Telegram webhook, presence/health, user state, admin media-vault/transcoding, broadcasts, premieres, social/YouTube, and Telegram dispatch routes) found no direct `.exec(` callsites in the inspected files. The migration-control schema/data endpoints remain intentionally D1-backed and are not passed through this adapter.
+
+Therefore, the known multi-statement `exec()` limitation is not currently shown to be exercised by those inspected migrated handlers. This is a scoped source finding, not proof for every unmodified module or external execution surface. Keep a repository-wide callsite scan as a pre-cutover check; if any route-selected callsite is found, either refactor it into individually prepared statements / a tested batch, or implement and test compatible multi-statement handling before enabling Turso.
+
+**Decision:** do not block the current route migration solely on an unobserved `exec()` use, but retain it as an explicit compatibility check. Hosted Turso integration and rollback testing remain mandatory. Production remains on D1.
