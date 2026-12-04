@@ -1,4 +1,4 @@
-name: MaseNet production reliability monitor
+name: MaseNet stateless production monitor
 
 on:
   workflow_dispatch:
@@ -11,12 +11,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: masenet-production-smoke
+  group: masenet-stateless-production-smoke
   cancel-in-progress: true
 
 jobs:
   production-smoke:
-    name: Check live site and database readiness
+    name: Check stateless app and external services
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -31,42 +31,55 @@ jobs:
 
           for (let attempt = 1; attempt <= 10; attempt++) {
             try {
-              // Check the maintenance-exempt health route first. This validates
-              // production D1/catalogue/storage without opening public traffic.
-              const response = await fetch(base + "/api/_health", {
-                headers: { "accept": "application/json" },
+              const healthResponse = await fetch(base + "/api/health", {
+                headers: { accept: "application/json" },
                 signal: AbortSignal.timeout(12000),
                 cache: "no-store"
               });
-              if (!response.ok) throw new Error("Health endpoint returned HTTP " + response.status);
-              const health = await response.json();
+              if (!healthResponse.ok) throw new Error("Health endpoint returned HTTP " + healthResponse.status);
+              const health = await healthResponse.json();
               if (health.app !== "MaseNet") throw new Error("Health endpoint app identity mismatch");
-              if (!health.readiness?.database) throw new Error("Production D1 database is not ready");
-              if (!health.readiness?.catalogueHasTitles || !(Number(health.catalogueCount) > 0)) {
-                throw new Error("Production catalogue is empty or unavailable");
+              if (health.storage !== "disabled" || health.database !== false || health.mediaHosting !== false) {
+                throw new Error("No-storage architecture check failed");
               }
-              if (!health.readiness?.mediaStorage) throw new Error("Production media storage binding is missing");
+              if (health.viewerAccounts !== false || health.viewerTracking !== false) {
+                throw new Error("Viewer identity/tracking must remain disabled");
+              }
 
               const home = await fetch(base, { redirect: "follow", signal: AbortSignal.timeout(12000), cache: "no-store" });
               const html = await home.text();
-              if (home.status === 503) {
-                if (!/MASENET/i.test(html) || !/maintenance/i.test(html)) {
-                  throw new Error("Homepage returned HTTP 503 without the expected MaseNet maintenance page");
-                }
-                console.log("PASS: public homepage is intentionally in MaseNet maintenance mode (HTTP 503)");
-              } else if (home.ok) {
-                if (!/MaseNet|masenet/i.test(html)) {
-                  throw new Error("Homepage response did not contain the MaseNet app marker");
-                }
-                console.log("PASS: production homepage responds with MaseNet");
-              } else {
-                throw new Error("Homepage returned unexpected HTTP " + home.status);
+              if (!home.ok || !/MaseNet|masenet/i.test(html)) {
+                throw new Error("Homepage did not return the MaseNet app (HTTP " + home.status + ")");
               }
 
-              console.log("PASS: MaseNet health endpoint responds");
-              console.log("PASS: D1 database is reachable");
-              console.log("PASS: catalogue contains " + health.catalogueCount + " titles");
-              console.log("PASS: media storage binding is present");
+              const catalogueResponse = await fetch(base + "/api/catalog/search", {
+                method: "POST",
+                headers: { "content-type": "application/json", accept: "application/json" },
+                body: JSON.stringify({ query: "Breaking Bad" }),
+                signal: AbortSignal.timeout(15000),
+                cache: "no-store"
+              });
+              if (!catalogueResponse.ok) throw new Error("External catalogue returned HTTP " + catalogueResponse.status);
+              const catalogue = await catalogueResponse.json();
+              if (!Array.isArray(catalogue.results)) throw new Error("Catalogue response format is invalid");
+
+              const aiResponse = await fetch(base + "/api/assistant", {
+                method: "POST",
+                headers: { "content-type": "application/json", accept: "application/json" },
+                body: JSON.stringify({ message: "Reply with the single word OK." }),
+                signal: AbortSignal.timeout(20000),
+                cache: "no-store"
+              });
+              if (!aiResponse.ok) throw new Error("Stateless AI endpoint returned HTTP " + aiResponse.status);
+              const ai = await aiResponse.json();
+              if (typeof ai.reply !== "string" || ai.reply.length < 1 || ai.stored !== false || ai.history !== false) {
+                throw new Error("Stateless AI response or no-history contract failed");
+              }
+
+              console.log("PASS: MaseNet homepage responds");
+              console.log("PASS: no database, media hosting, viewer accounts or tracking");
+              console.log("PASS: external catalogue endpoint responds (" + catalogue.results.length + " results)");
+              console.log("PASS: stateless AI responds without saving chat history");
               process.exit(0);
             } catch (error) {
               lastError = error instanceof Error ? error.message : String(error);
@@ -74,7 +87,6 @@ jobs:
               if (attempt < 10) await sleep(15000);
             }
           }
-
-          console.error("MaseNet production smoke check failed after 10 attempts: " + lastError);
+          console.error("MaseNet stateless production smoke check failed: " + lastError);
           process.exit(1);
           NODE
