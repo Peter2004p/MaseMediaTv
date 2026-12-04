@@ -7,8 +7,9 @@ interface Env extends StatelessAIEnv {
  TELEGRAM_MEDIA_VAULT_CHAT_ID?:string;
  MEDIA_VAULT?:KVNamespace;
 }
-type TgMessage={message_id?:number;chat?:{id?:number;type?:string};text?:string;caption?:string;from?:{first_name?:string};video?:unknown;document?:unknown;audio?:unknown;animation?:unknown;photo?:unknown};
-type TgUpdate={message?:TgMessage;channel_post?:TgMessage};
+type TgMessage={message_id?:number;chat?:{id?:number;type?:string};text?:string;caption?:string;video?:unknown;document?:unknown;audio?:unknown;animation?:unknown;photo?:unknown};
+type TgCallback={id:string;data?:string;message?:TgMessage};
+type TgUpdate={message?:TgMessage;channel_post?:TgMessage;callback_query?:TgCallback};
 type VaultItem={chatId:number;messageId:number;title:string;episode:number|null;mediaType:string;caption:string;createdAt:number};
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
 async function telegram(token:string,method:string,payload:Record<string,unknown>){
@@ -22,15 +23,17 @@ function externalHttpsUrl(value:string):string|null{
  try{const url=new URL(value);if(url.protocol!=="https:"||url.username||url.password||url.hostname==="localhost"||url.hostname.endsWith(".localhost")||url.hostname.endsWith(".local"))return null;if(!url.hostname.includes(".")||/^\d+(\.\d+){3}$/.test(url.hostname)||url.hostname.startsWith("[")||url.hostname==="0.0.0.0")return null;return url.toString().slice(0,2000)}catch{return null}
 }
 function normalizeTitle(value:string){return value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim().replace(/\s+/g," ")}
+function titleToken(title:string){let h=2166136261;for(let i=0;i<title.length;i++){h^=title.charCodeAt(i);h=Math.imul(h,16777619)}return (h>>>0).toString(36)}
+function episodeNumber(value:string){const m=value.match(/\b(?:episode|ep|e)\s*[-:#]?\s*0*(\d{1,4})\b/i);return m?Number(m[1]):null}
 function parseVaultPost(message:TgMessage):VaultItem|null{
  const caption=String(message.caption||message.text||"").trim();if(!caption||!message.chat?.id||!message.message_id)return null;
- const lines=caption.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);const first=lines[0];
- const episodeMatch=caption.match(/\b(?:episode|ep|e)\s*[-:#]?\s*0*(\d{1,4})\b/i);
+ const first=caption.split(/\r?\n/).map(x=>x.trim()).find(Boolean)||"";
+ const episode=episodeNumber(caption);
  const title=normalizeTitle(first.replace(/\b(?:episode|ep|e)\s*[-:#]?\s*0*\d{1,4}\b/i,"").replace(/[|—–:]+$/,""));
  if(title.length<2)return null;
  const mediaType=message.video?"video":message.document?"document":message.audio?"audio":message.animation?"animation":message.photo?"photo":"text";
  if(mediaType==="text")return null;
- return {chatId:message.chat.id,messageId:message.message_id,title,episode:episodeMatch?Number(episodeMatch[1]):null,mediaType,caption:caption.slice(0,1000),createdAt:Date.now()};
+ return {chatId:message.chat.id,messageId:message.message_id,title,episode,mediaType,caption:caption.slice(0,1000),createdAt:Date.now()};
 }
 async function indexVaultPost(env:Env,message:TgMessage){
  const vault=env.MEDIA_VAULT;const configured=Number(env.TELEGRAM_MEDIA_VAULT_CHAT_ID);
@@ -38,17 +41,68 @@ async function indexVaultPost(env:Env,message:TgMessage){
  const item=parseVaultPost(message);if(!item)return false;
  await vault.put("item:"+item.messageId,JSON.stringify(item));
  const key="title:"+item.title;const existing=await vault.get(key,"json") as number[]|null;
- const ids=Array.isArray(existing)?existing.filter(x=>Number.isInteger(x)):[];if(!ids.includes(item.messageId))ids.push(item.messageId);
+ const ids=Array.isArray(existing)?existing.filter(x=>Number.isInteger(x)):[];
+ if(!ids.includes(item.messageId))ids.push(item.messageId);
  await vault.put(key,JSON.stringify(ids.slice(-250)));
+ await vault.put("series-token:"+titleToken(item.title),item.title);
  return true;
 }
-async function findVaultItems(env:Env,query:string):Promise<VaultItem[]>{
- const vault=env.MEDIA_VAULT;if(!vault)return [];
- const match=query.match(/\b(?:episode|ep|e)\s*[-:#]?\s*0*(\d{1,4})\b/i);const episode=match?Number(match[1]):null;
- const title=normalizeTitle(query.replace(/\b(?:episode|ep|e)\s*[-:#]?\s*0*\d{1,4}\b/i,""));if(title.length<2)return [];
- const ids=await vault.get("title:"+title,"json") as number[]|null;if(!Array.isArray(ids))return [];
- const found=await Promise.all(ids.slice(-50).map(id=>vault.get("item:"+id,"json") as Promise<VaultItem|null>));
- return found.filter((x):x is VaultItem=>!!x&&(!episode||x.episode===episode)).reverse();
+function distance(a:string,b:string){const prev=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){let diagonal=prev[0];prev[0]=i;for(let j=1;j<=b.length;j++){const old=prev[j];prev[j]=Math.min(prev[j]+1,prev[j-1]+1,diagonal+(a[i-1]===b[j-1]?0:1));diagonal=old}}return prev[b.length]}
+function similarity(a:string,b:string){if(a===b)return 1;if(a.includes(b)||b.includes(a))return Math.min(a.length,b.length)/Math.max(a.length,b.length)+0.18;const max=Math.max(a.length,b.length);return max?1-distance(a,b)/max:0}
+async function listTitleKeys(env:Env){const vault=env.MEDIA_VAULT;if(!vault)return [];const result=await vault.list({prefix:"title:",limit:1000});return result.keys.map(x=>x.name.slice(6)).filter(Boolean).sort()}
+async function searchTitles(env:Env,query:string){
+ const q=normalizeTitle(query.replace(/\b(?:episode|ep|e)\s*[-:#]?\s*0*\d{1,4}\b/i,""));if(q.length<2)return [];
+ const titles=await listTitleKeys(env);
+ return titles.map(title=>({title,score:similarity(q,title)})).filter(x=>x.score>=0.48||x.title.split(" ").some(w=>w.startsWith(q))).sort((a,b)=>b.score-a.score||a.title.localeCompare(b.title)).slice(0,8);
+}
+async function getItems(env:Env,title:string){
+ const ids=await env.MEDIA_VAULT?.get("title:"+title,"json") as number[]|null;
+ if(!Array.isArray(ids))return [];
+ const items=await Promise.all(ids.slice(-250).map(id=>env.MEDIA_VAULT!.get("item:"+id,"json") as Promise<VaultItem|null>));
+ return items.filter((x):x is VaultItem=>!!x).sort((a,b)=>(a.episode??99999)-(b.episode??99999)||b.createdAt-a.createdAt);
+}
+const row=(...buttons:Array<Record<string,unknown>>)=>buttons;
+async function sendMenu(token:string,chatId:number,text:string,keyboard:unknown){await telegram(token,"sendMessage",{chat_id:chatId,text,reply_markup:keyboard,disable_web_page_preview:true})}
+async function showTitles(env:Env,token:string,chatId:number,query:string){
+ const matches=await searchTitles(env,query);
+ if(!matches.length){await sendMenu(token,chatId,"I couldn't find a close title match yet. Check the spelling or browse the catalogue.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"})]});return}
+ const buttons=await Promise.all(matches.map(async m=>{const id=titleToken(m.title);await env.MEDIA_VAULT!.put("series-token:"+id,m.title);return [{text:m.title.slice(0,60),callback_data:"series:"+id}]}));
+ await sendMenu(token,chatId,"🎬 Matching titles for: "+query+"\nChoose a series to see its available episodes.",{inline_keyboard:[...buttons,row({text:"Browse all titles",callback_data:"browse:0"})]});
+}
+async function showBrowse(env:Env,token:string,chatId:number,offset:number){
+ const titles=await listTitleKeys(env);const page=titles.slice(offset,offset+12);
+ if(!page.length){await sendMenu(token,chatId,"No indexed titles yet. New eligible Media Vault posts appear here after they are indexed.",{inline_keyboard:[row({text:"Search titles",callback_data:"home:search"})]});return}
+ const buttons=await Promise.all(page.map(async title=>{const id=titleToken(title);await env.MEDIA_VAULT!.put("series-token:"+id,title);return [{text:title.slice(0,60),callback_data:"series:"+id}]}));
+ const nav=[] as Array<Record<string,unknown>>;if(offset>0)nav.push({text:"‹ Previous",callback_data:"browse:"+Math.max(0,offset-12)});if(offset+12<titles.length)nav.push({text:"Next ›",callback_data:"browse:"+(offset+12)});
+ await sendMenu(token,chatId,"📚 MaseNet Media Vault\nChoose a title ("+(offset+1)+"–"+Math.min(offset+12,titles.length)+" of "+titles.length+"):",{inline_keyboard:[...buttons,...(nav.length?[nav]:[]),row({text:"Search",callback_data:"home:search"})]});
+}
+async function showEpisodes(env:Env,token:string,chatId:number,id:string,page:number){
+ const title=await env.MEDIA_VAULT?.get("series-token:"+id);if(!title){await sendMenu(token,chatId,"That title selection has expired. Search for it again.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}
+ const items=await getItems(env,title);const groups=new Map<string,VaultItem[]>();for(const item of items){const key=item.episode===null?"x":String(item.episode);const group=groups.get(key)||[];group.push(item);groups.set(key,group)}
+ const episodes=[...groups.entries()].sort((a,b)=>(a[0]==="x"?99999:Number(a[0]))-(b[0]==="x"?99999:Number(b[0])));
+ const size=8;const selected=episodes.slice(page*size,(page+1)*size);
+ if(!selected.length){await sendMenu(token,chatId,"No episode files are indexed for this title yet.",{inline_keyboard:[row({text:"Back to titles",callback_data:"browse:0"})]});return}
+ const buttons=selected.map(([ep])=>row({text:ep==="x"?"Special / Unnumbered":"Episode "+ep,callback_data:"episode:"+id+":"+ep}));
+ const nav=[] as Array<Record<string,unknown>>;if(page>0)nav.push({text:"‹ Previous",callback_data:"episodes:"+id+":"+(page-1)});if((page+1)*size<episodes.length)nav.push({text:"Next ›",callback_data:"episodes:"+id+":"+(page+1)});
+ await sendMenu(token,chatId,"📺 "+title+"\nSelect an available episode ("+episodes.length+" total):",{inline_keyboard:[...buttons,...(nav.length?[nav]:[]),row({text:"Back to titles",callback_data:"browse:0"})]});
+}
+async function showFiles(env:Env,token:string,chatId:number,id:string,episode:string){
+ const title=await env.MEDIA_VAULT?.get("series-token:"+id);if(!title)return;
+ const items=await getItems(env,title);const matches=items.filter(x=>episode==="x"?x.episode===null:x.episode===Number(episode));
+ if(!matches.length){await sendMenu(token,chatId,"No file result is available for that episode.",{inline_keyboard:[row({text:"Back to episodes",callback_data:"episodes:"+id+":0"})]});return}
+ const buttons=matches.slice(0,12).map((item,i)=>row({text:item.mediaType.toUpperCase()+" • File "+(i+1),callback_data:"file:"+item.messageId}));
+ await sendMenu(token,chatId,"📁 "+title+" — "+(episode==="x"?"Special":"Episode "+episode)+"\nChoose a file to receive the original Telegram post.",{inline_keyboard:[...buttons,row({text:"Back to episodes",callback_data:"episodes:"+id+":0"})]});
+}
+async function handleCallback(env:Env,token:string,callback:TgCallback){
+ const chatId=callback.message?.chat?.id;if(!chatId)return;
+ await telegram(token,"answerCallbackQuery",{callback_query_id:callback.id});
+ const data=callback.data||"";
+ if(data==="home:search"){await sendMenu(token,chatId,"🔎 Send me the drama or movie title you want to find. You can type it naturally—even if you're unsure of the exact spelling.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"})]});return}
+ if(data.startsWith("browse:")){await showBrowse(env,token,chatId,Math.max(0,Number(data.split(":")[1])||0));return}
+ if(data.startsWith("series:")){await showEpisodes(env,token,chatId,data.slice(7),0);return}
+ if(data.startsWith("episodes:")){const [,id,p]=data.split(":");await showEpisodes(env,token,chatId,id,Math.max(0,Number(p)||0));return}
+ if(data.startsWith("episode:")){const [,id,ep]=data.split(":");await showFiles(env,token,chatId,id,ep);return}
+ if(data.startsWith("file:")){const messageId=Number(data.slice(5));const item=await env.MEDIA_VAULT?.get("item:"+messageId,"json") as VaultItem|null;if(!item){await sendMenu(token,chatId,"That file is no longer indexed.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}await telegram(token,"forwardMessage",{chat_id:chatId,from_chat_id:item.chatId,message_id:item.messageId});return}
 }
 export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
  const token=env.TELEGRAM_BOT_TOKEN;if(!token)return json({ok:false,error:"Bot is not configured."},503);
@@ -57,40 +111,25 @@ export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
  if(received.length!==expected.length)return json({ok:false},401);
  let mismatch=0;for(let i=0;i<expected.length;i++)mismatch|=expected.charCodeAt(i)^received.charCodeAt(i);if(mismatch!==0)return json({ok:false},401);
  let update:TgUpdate;try{update=await request.json() as TgUpdate}catch{return json({ok:false},400)}
- const channelPost=update.channel_post;
- if(channelPost?.chat?.id&&channelPost.text?.trim().split(/\s+/)[0]?.split("@")[0]==="/vaultid"){
-  try{await telegram(token,"sendMessage",{chat_id:channelPost.chat.id,text:"MaseNet Media Vault channel ID: "+channelPost.chat.id+"\nCopy this ID into the Cloudflare secret TELEGRAM_MEDIA_VAULT_CHAT_ID, then remove this setup post."});return json({ok:true,vaultIdReported:true})}catch{return json({ok:false,error:"Could not report channel ID."},502)}
- }
- if(channelPost){try{const indexed=await indexVaultPost(env,channelPost);return json({ok:true,channelPost:true,indexed})}catch{return json({ok:false,error:"Vault index write failed."},500)}}
+ if(update.channel_post){if(update.channel_post.chat?.id&&String(update.channel_post.text||"").trim().split(/\s+/)[0]?.split("@")[0]==="/vaultid"){try{await telegram(token,"sendMessage",{chat_id:update.channel_post.chat.id,text:"MaseNet Media Vault channel ID: "+update.channel_post.chat.id+"\nRemove this setup post after copying the ID."});return json({ok:true,vaultIdReported:true})}catch{return json({ok:false},502)}}try{return json({ok:true,channelPost:true,indexed:await indexVaultPost(env,update.channel_post)})}catch{return json({ok:false,error:"Vault index write failed."},500)}}
+ if(update.callback_query){try{await handleCallback(env,token,update.callback_query);return json({ok:true,callback:true})}catch{return json({ok:false,error:"Could not complete that selection."},502)}}
  const message=update.message;const chatId=message?.chat?.id;const text=String(message?.text||"").trim();if(!chatId||!text)return json({ok:true,ignored:true});
  const webapp=(env.TELEGRAM_WEBAPP_URL||"https://masetv-cloudflare-migration.pages.dev").trim();
- const keyboard={inline_keyboard:[[{text:"Open MaseNet",web_app:{url:webapp}}],[{text:"Join MaseMediaTv",url:"https://t.me/MaseMediaTv"},{text:"Join MoonDramaC",url:"https://t.me/MoonDramaC"}]]};
- let reply="";let replyMarkup:Record<string,unknown>=keyboard;
- const findCommand=text.match(/^\/(?:find|search)(?:@\w+)?\s+(.+)/i);
+ const baseKeyboard={inline_keyboard:[row({text:"🔎 Search dramas & movies",callback_data:"home:search"}),row({text:"📚 Browse all titles",callback_data:"browse:0"}),row({text:"Open MaseNet",web_app:{url:webapp}})]};
  const linkCommand=text.match(/^\/(?:download|link)(?:@\w+)?\s+(https:\/\/\S+)/i);
  const pastedUrl=linkCommand?.[1]||(/^https:\/\/\S+$/i.test(text)?text:null);
  const directLink=pastedUrl?externalHttpsUrl(pastedUrl.replace(/[),.]+$/,"")):null;
- if(findCommand){
-  const matches=await findVaultItems(env,findCommand[1]);
-  if(!matches.length)reply="I couldn't find that title in the Media Vault index yet. New channel posts are indexed after the vault is connected. Try /find followed by the exact title and episode number.";
-  else if(matches.length===1){const item=matches[0];await telegram(token,"forwardMessage",{chat_id:chatId,from_chat_id:item.chatId,message_id:item.messageId});reply="Found it: "+item.title+(item.episode?" — Episode "+item.episode:"")+". I've forwarded the original channel post.";}
-  else{reply="I found several matches. Reply with /find followed by the exact title and episode number.\n\n"+matches.slice(0,8).map(x=>x.title+(x.episode?" — Episode "+x.episode:"")).join("\n");}
- }
- else if(/^\/(start|help)(?:@\w+)?/i.test(text))reply="Welcome to MaseNet. I can answer questions about the app, external playback and troubleshooting.\n\nFind an indexed Media Vault episode with /find Title Episode 3. The bot forwards the original Telegram post; MaseNet does not host or proxy media.\n\nTo share an existing external download URL, send /download followed by its HTTPS link.";
- else if(/^\/(?:download|link)(?:@\w+)?/i.test(text)||pastedUrl){
-  if(directLink){reply="External episode link received. Open the original source below. MaseNet does not host or copy the media file. The source provider controls whether the link works or expires.";replyMarkup={inline_keyboard:[[{text:"Open external episode / download",url:directLink}],[{text:"Open MaseNet",web_app:{url:webapp}}]]}}
-  else reply="Please send a valid public HTTPS episode URL, for example:\n/download https://example.com/episode.mkv\n\nMaseNet shares the original link only; it will not fetch or host the file.";
- }
- else if(/^\/privacy(?:@\w+)?/i.test(text))reply="MaseNet does not save your bot messages, profile, watch history or personal details in an application database. The Media Vault index stores only authorized source-channel message references and episode metadata, not media files or viewer history.";
- else{
-  try{reply=await statelessReply(env,text,"You are MaseNet Assistant. Help with MaseNet navigation, external media links, playback troubleshooting and general questions. Be concise. Never claim MaseNet hosts files, stores user data, or has checked a source unless the user supplied it. If asked to find a vault episode, explain to use /find Title Episode 3. Never invent links or claim to search sources.");}
-  catch{reply="I’m sorry, I could not reach the assistant service right now. Please try again shortly.";}
- }
- try{await telegram(token,"sendMessage",{chat_id:chatId,text:reply.slice(0,3900),reply_markup:replyMarkup,disable_web_page_preview:true});return json({ok:true,stored:false,history:false,externalLinkShared:Boolean(directLink)})}catch{return json({ok:false,error:"Message delivery failed."},502)}
+ if(/^\/(start|help)(?:@\w+)?/i.test(text)){await sendMenu(token,chatId,"🎬 Welcome to MaseNet Media Finder!\n\nSearch by title, browse the catalogue, choose a series, select an episode, then choose a file. The bot forwards the original post from the connected Media Vault.\n\nYou can also type a title directly—no command needed.",baseKeyboard);return json({ok:true})}
+ if(/^\/(?:find|search)(?:@\w+)?\s+(.+)/i.test(text)){await showTitles(env,token,chatId,text.replace(/^\/(?:find|search)(?:@\w+)?\s+/i,""));return json({ok:true})}
+ if(/^\/(?:download|link)(?:@\w+)?/i.test(text)||pastedUrl){if(directLink){await sendMenu(token,chatId,"External link received. Open the original source below. MaseNet does not host or copy the media file.",{inline_keyboard:[row({text:"Open external episode / download",url:directLink})]})}else await sendMenu(token,chatId,"Please send a valid public HTTPS episode URL. MaseNet shares the original link only; it will not fetch or host it.",baseKeyboard);return json({ok:true})}
+ if(/^\/privacy(?:@\w+)?/i.test(text)){await sendMenu(token,chatId,"MaseNet does not save bot messages, profiles, watch history or personal details in an application database. The Media Vault index stores only authorized source-channel message references and episode metadata—not media files or viewer history.",baseKeyboard);return json({ok:true})}
+ const titleMatches=await searchTitles(env,text);if(titleMatches.length&&titleMatches[0].score>=0.48){await showTitles(env,token,chatId,text);return json({ok:true,titleSearch:true})}
+ try{const reply=await statelessReply(env,text,"You are MaseNet Assistant. Help with MaseNet navigation, external media links, playback troubleshooting and general questions. Be concise. If asked to find a vault episode, tell the user to type the title directly or tap Search; do not require a command. Never invent links or claim to search sources.");await telegram(token,"sendMessage",{chat_id:chatId,text:reply.slice(0,3900),reply_markup:baseKeyboard,disable_web_page_preview:true});return json({ok:true,stored:false,history:false})}
+ catch{await sendMenu(token,chatId,"I couldn't reach the assistant right now. You can still search the Media Vault by title below.",baseKeyboard);return json({ok:true})}
 };
 export const onRequestGet:PagesFunction<Env>=async({env})=>{
  const token=env.TELEGRAM_BOT_TOKEN,secret=env.TELEGRAM_WEBHOOK_SECRET;
  if(!token||!secret)return json({service:"MaseNet Telegram Media Vault bot",configured:false,webhookRegistered:false,storage:false,history:false},503);
  const webhookUrl="https://masetv-cloudflare-migration.pages.dev/api/telegram/webhook";
- try{const info=await telegram(token,"getWebhookInfo",{}) as {url?:string;allowed_updates?:string[]};if(info.url!==webhookUrl||!info.allowed_updates?.includes("channel_post")||!info.allowed_updates?.includes("message")){await telegram(token,"setWebhook",{url:webhookUrl,secret_token:secret,allowed_updates:["message","channel_post"],drop_pending_updates:false});return json({service:"MaseNet Telegram Media Vault bot",configured:true,webhookRegistered:true,updated:true,storage:"metadata-only KV",history:false})}return json({service:"MaseNet Telegram Media Vault bot",configured:true,webhookRegistered:true,updated:false,storage:"metadata-only KV",history:false})}catch{return json({service:"MaseNet Telegram Media Vault bot",configured:true,webhookRegistered:false,error:"Telegram webhook could not be verified or configured.",storage:"metadata-only KV",history:false},502)}
+ try{const info=await telegram(token,"getWebhookInfo",{}) as {url?:string;allowed_updates?:string[]};if(info.url!==webhookUrl||!info.allowed_updates?.includes("channel_post")||!info.allowed_updates?.includes("message")||!info.allowed_updates?.includes("callback_query")){await telegram(token,"setWebhook",{url:webhookUrl,secret_token:secret,allowed_updates:["message","channel_post","callback_query"],drop_pending_updates:false});return json({service:"MaseNet Telegram Media Vault bot",configured:true,webhookRegistered:true,updated:true,storage:"metadata-only KV",history:false})}return json({service:"MaseNet Telegram Media Vault bot",configured:true,webhookRegistered:true,updated:false,storage:"metadata-only KV",history:false})}catch{return json({service:"MaseNet Telegram Media Vault bot",configured:true,webhookRegistered:false,error:"Telegram webhook could not be verified or configured.",storage:"metadata-only KV",history:false},502)}
 };
