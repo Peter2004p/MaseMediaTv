@@ -3,3 +3,6 @@ name = "masetv-cloudflare-migration"
 pages_build_output_dir = "dist"
 compatibility_date = "2026-10-18"
 # Intentionally no D1, R2, KV, Durable Objects, or media-storage bindings.
+
+[ai]
+binding = "AI"
