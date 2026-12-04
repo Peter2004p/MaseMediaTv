@@ -110,8 +110,9 @@ async function showFiles(env:Env,token:string,chatId:number,id:string,episode:st
  const title=await env.MEDIA_VAULT?.get("series-token:"+id);if(!title)return;
  const items=await getItems(env,title);const matches=items.filter(x=>episode==="x"?x.episode===null:x.episode===Number(episode));
  if(!matches.length){await sendMenu(token,chatId,"No file result is available for that episode.",{inline_keyboard:[row({text:"Back to episodes",callback_data:"episodes:"+id+":0"})]});return}
- const buttons=matches.slice(0,12).map((item,i)=>row({text:item.mediaType.toUpperCase()+" • File "+(i+1),callback_data:"file:"+item.messageId}));
- await sendMenu(token,chatId,"📁 "+title+" — "+(episode==="x"?"Special":"Episode "+episode)+"\nChoose a file to receive the original Telegram post.",{inline_keyboard:[...buttons,row({text:"Back to episodes",callback_data:"episodes:"+id+":0"})]});
+ const buttons=matches.slice(0,12).map((item,i)=>row({text:(item.quality||"Quality unknown")+" • "+item.mediaType.toUpperCase()+" • File "+(i+1),callback_data:"file:"+item.messageId}));
+ const details=matches.slice(0,12).map((item,i)=>(i+1)+". "+(item.fileName||item.mediaType.toUpperCase())+" — "+(item.quality||"Quality unknown")).join("\n");
+ await sendMenu(token,chatId,"📁 "+title+" — "+(episode==="x"?"Special":"Episode "+episode)+"\n\n"+details+"\n\nChoose a file to receive the original Telegram post.",{inline_keyboard:[...buttons,row({text:"Back to episodes",callback_data:"episodes:"+id+":0"})]});
 }
 async function handleCallback(env:Env,token:string,callback:TgCallback){
  const chatId=callback.message?.chat?.id;if(!chatId)return;
