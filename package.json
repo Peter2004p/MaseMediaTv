@@ -7,8 +7,7 @@
     "dev": "vite",
     "build": "npm run typecheck:functions && vite build",
     "preview": "vite preview",
-    "typecheck:functions": "tsc --noEmit -p tsconfig.functions.json",
-    "test:telegram-e2e": "node scripts/telegram-access-e2e.mjs"
+    "typecheck:functions": "tsc --noEmit -p tsconfig.functions.json"
   },
   "dependencies": {
     "lucide-react": "^0.469.0",
