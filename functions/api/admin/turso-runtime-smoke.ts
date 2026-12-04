@@ -79,7 +79,6 @@ export const onRequestPost = async ({
 
   let client: Awaited<ReturnType<typeof import("@libsql/client/web").createClient>> | null = null;
   let tableCreated = false;
-  let cleanupSucceeded = true;
   const checks: Record<string, boolean> = {};
 
   try {
@@ -156,10 +155,9 @@ export const onRequestPost = async ({
       status: ok ? "all-checks-passed" : "checks-failed",
       target: "isolated-test-database",
       checks,
-      temporaryTableRemoved: true,
       applicationRecordsCopied: false,
       productionDatabaseChanged: false,
-      note: "Only temporary test rows were used. The reserved temporary table is removed before the response."
+      note: "Only temporary test rows were used. The temporary table is removed in the request cleanup step."
     }, ok ? 200 : 503);
   } catch {
     console.error("MaseNet isolated Turso runtime smoke test failed.");
@@ -168,7 +166,6 @@ export const onRequestPost = async ({
       service: "turso-runtime-smoke",
       status: "test-failed",
       checks,
-      temporaryTableRemoved: cleanupSucceeded,
       note: "The test did not complete. Check the isolated test database before retrying."
     }, 503);
   } finally {
@@ -176,7 +173,6 @@ export const onRequestPost = async ({
       try {
         await client.execute(`DROP TABLE IF EXISTS ${testTable}`);
       } catch {
-        cleanupSucceeded = false;
         console.error("MaseNet isolated Turso smoke-test cleanup failed.");
       }
     }
