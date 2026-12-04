@@ -17,7 +17,7 @@ async function member(token:string,channel:string,userId:number){
  if(!response.ok)return false;const data=await response.json() as {ok?:boolean;result?:{status?:string;is_member?:boolean}};
  return data.ok===true&&Boolean(data.result)&&( ["member","administrator","creator"].includes(data.result!.status||"") || (data.result!.status==="restricted"&&data.result!.is_member===true));
 }
-export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
+export const onRequestPost = async ({request,env}:{request:Request;env:Env})=>{
  if(!env.TELEGRAM_BOT_TOKEN)return json({error:"Telegram membership verification is not configured."},503);
  let body:{initData?:unknown};try{body=await request.json() as {initData?:unknown}}catch{return json({error:"Telegram Mini App data is required."},400)}
  const user=await verifyInitData(String(body.initData||""),env.TELEGRAM_BOT_TOKEN);if(!user?.id)return json({error:"Open MaseNet from the official Telegram Mini App to verify membership."},401);
