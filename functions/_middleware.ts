@@ -107,6 +107,8 @@ const MAINTENANCE_API_EXEMPT_PATHS = new Set([
   // The isolated runtime smoke-test GET and POST handlers both enforce owner auth,
   // require the test-target flag, and reject any non-test Turso hostname.
   "/api/admin/turso-runtime-smoke",
+  // The adapter compatibility handler independently enforces owner auth and test-database hostname checks.
+  "/api/admin/turso-adapter-compatibility",
   // Read-only readiness checks; the Turso route independently requires owner auth.
   "/api/_health",
   "/api/admin/turso-check",
