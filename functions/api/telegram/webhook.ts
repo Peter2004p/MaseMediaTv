@@ -16,8 +16,8 @@ const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache
 async function telegram(token:string,method:string,payload:Record<string,unknown>){
  const response=await fetch("https://api.telegram.org/bot"+token+"/"+method,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
  if(!response.ok)throw new Error("Telegram API unavailable");
- const data=await response.json() as {ok?:boolean;result?:unknown};
- if(data.ok!==true)throw new Error("Telegram API rejected the request");
+ const data=await response.json() as {ok?:boolean;result?:unknown;error_code?:number;description?:string};
+ if(data.ok!==true)throw new Error("Telegram API "+String(data.error_code||response.status)+": "+String(data.description||"request rejected").slice(0,240));
  return data.result;
 }
 function externalHttpsUrl(value:string):string|null{
@@ -140,7 +140,11 @@ export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
   try{await telegram(token,"answerCallbackQuery",{callback_query_id:callback.id})}catch(error){console.error("Telegram callback acknowledgement failed",error)}
   try{await handleCallback(env,token,callback);return json({ok:true,callback:true})}
   catch(error){
-   console.error("MaseNet Media Vault callback failed",error);
+   const detail=error instanceof Error?error.message:String(error);
+   console.error("MaseNet Media Vault callback failed",detail);
+   // Keep a short-lived, non-secret diagnostic so the failing callback can be
+   // identified without exposing bot tokens, user messages, or media contents.
+   try{await env.MEDIA_VAULT?.put("diagnostic:callback:last",JSON.stringify({at:Date.now(),action:(callback.data||"").split(":")[0].slice(0,24),error:detail.slice(0,300)}),{expirationTtl:86400})}catch(writeError){console.error("Callback diagnostic write failed",writeError)}
    const chatId=callback.message?.chat?.id;
    if(chatId){try{await sendMenu(token,chatId,"I couldn't load that selection just now. Please try again, or return to the title list.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"}),row({text:"Search titles",callback_data:"home:search"})]})}catch(sendError){console.error("Callback fallback message failed",sendError)}}
    // Return 200: Telegram should not keep retrying an interactive callback
