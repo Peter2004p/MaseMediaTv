@@ -429,6 +429,23 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: M
     if (body.action === "checksum-init") return await initializeContentChecksums(env, client);
     if (body.action === "checksum") return await verifyNextChecksumPage(env, client);
     if (body.action === "diagnose") {
+      const stateTable = await client.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+        [STATE_TABLE]
+      );
+      if (!stateTable.rows.length) {
+        return json({
+          ok: true,
+          status: "not-initialized",
+          readOnly: true,
+          tables: 0,
+          completedTables: 0,
+          pendingTables: 0,
+          eligibleNextTable: null,
+          blockedTables: [],
+          note: "The isolated test database has no migration progress table yet. It is not initialized; no application rows or migration metadata were changed."
+        });
+      }
       const state = await getState(client);
       const dependencies = await getForeignKeyDependencies(env, state.map((row) => row.table_name));
       const completed = new Set(state.filter((row) => row.completed === 1).map((row) => row.table_name));
