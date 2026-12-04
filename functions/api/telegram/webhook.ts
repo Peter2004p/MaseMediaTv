@@ -5,7 +5,9 @@ const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache
 async function telegram(token:string,method:string,payload:Record<string,unknown>){
  const response=await fetch("https://api.telegram.org/bot"+token+"/"+method,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
  if(!response.ok)throw new Error("Telegram API unavailable");
- return response.json();
+ const data=await response.json() as {ok?:boolean;result?:unknown};
+ if(data.ok!==true)throw new Error("Telegram API rejected the request");
+ return data.result;
 }
 export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
  const token=env.TELEGRAM_BOT_TOKEN;if(!token)return json({ok:false,error:"Bot is not configured."},503);
@@ -27,4 +29,16 @@ export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
  try{await telegram(token,"sendMessage",{chat_id:chatId,text:reply.slice(0,3900),reply_markup:keyboard,disable_web_page_preview:true});return json({ok:true,stored:false,history:false})}
  catch{return json({ok:false,error:"Message delivery failed."},502)}
 };
-export const onRequestGet:PagesFunction<Env>=async({env})=>json({service:"MaseNet stateless Telegram bot",configured:Boolean(env.TELEGRAM_BOT_TOKEN&&env.TELEGRAM_WEBHOOK_SECRET),storage:false,history:false});
+export const onRequestGet:PagesFunction<Env>=async({env})=>{
+ const token=env.TELEGRAM_BOT_TOKEN,secret=env.TELEGRAM_WEBHOOK_SECRET;
+ if(!token||!secret)return json({service:"MaseNet stateless Telegram bot",configured:false,webhookRegistered:false,storage:false,history:false},503);
+ const webhookUrl="https://masetv-cloudflare-migration.pages.dev/api/telegram/webhook";
+ try{
+  const info=await telegram(token,"getWebhookInfo",{}) as {url?:string};
+  if(info.url!==webhookUrl){
+   await telegram(token,"setWebhook",{url:webhookUrl,secret_token:secret,allowed_updates:["message"],drop_pending_updates:false});
+   return json({service:"MaseNet stateless Telegram bot",configured:true,webhookRegistered:true,updated:true,storage:false,history:false});
+  }
+  return json({service:"MaseNet stateless Telegram bot",configured:true,webhookRegistered:true,updated:false,storage:false,history:false});
+ }catch{return json({service:"MaseNet stateless Telegram bot",configured:true,webhookRegistered:false,error:"Telegram webhook could not be verified or configured.",storage:false,history:false},502)}
+};

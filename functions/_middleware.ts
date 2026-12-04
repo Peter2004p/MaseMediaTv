@@ -7,6 +7,7 @@ function clearAuthCookies(headers:Headers){
 }
 export const onRequest:PagesFunction=async({request,next})=>{
  const url=new URL(request.url),path=url.pathname;
+ if(path==="/api/telegram/webhook"&&request.method==="GET")return next();
  if(path==="/api/auth/logout"){
   const headers=new Headers({"Cache-Control":"no-store","Content-Type":"application/json"});
   clearAuthCookies(headers);

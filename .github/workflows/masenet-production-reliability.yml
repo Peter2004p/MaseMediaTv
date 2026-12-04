@@ -76,10 +76,22 @@ jobs:
                 throw new Error("Stateless AI response or no-history contract failed");
               }
 
+              const webhookResponse = await fetch(base + "/api/telegram/webhook", {
+                headers: { accept: "application/json" },
+                signal: AbortSignal.timeout(15000),
+                cache: "no-store"
+              });
+              if (!webhookResponse.ok) throw new Error("Telegram webhook setup/check returned HTTP " + webhookResponse.status);
+              const webhook = await webhookResponse.json();
+              if (webhook.configured !== true || webhook.webhookRegistered !== true) {
+                throw new Error("Telegram bot token/secret or webhook registration is not configured");
+              }
+
               console.log("PASS: MaseNet homepage responds");
               console.log("PASS: no database, media hosting, viewer accounts or tracking");
               console.log("PASS: external catalogue endpoint responds (" + catalogue.results.length + " results)");
               console.log("PASS: stateless AI responds without saving chat history");
+              console.log("PASS: Telegram webhook is registered at the production Pages endpoint");
               process.exit(0);
             } catch (error) {
               lastError = error instanceof Error ? error.message : String(error);
