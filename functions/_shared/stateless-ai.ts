@@ -1,6 +1,18 @@
-export interface StatelessAIEnv { GROQ_API_KEY?:string; OPENAI_API_KEY?:string; GEMINI_API_KEY?:string; }
-export async function statelessReply(env:StatelessAIEnv,prompt:string,systemPrompt="You are MaseNet Assistant. Be concise, accurate, and helpful. Do not claim MaseNet hosts or stores media. MaseNet uses external sources and does not keep user accounts or conversation history."){
+export interface StatelessAIEnv {
+ AI?: { run(model:string,input:unknown):Promise<unknown> };
+ GROQ_API_KEY?:string;
+ OPENAI_API_KEY?:string;
+ GEMINI_API_KEY?:string;
+}
+type AIResult={response?:string;result?:{response?:string}};
+export async function statelessReply(env:StatelessAIEnv,prompt:string,systemPrompt="You are MaseNet Assistant. Be concise, accurate, and helpful. MaseNet does not host or store media files, does not create viewer accounts, and does not save conversation history. MaseNet searches external catalogue providers and plays external media URLs directly. Never claim that a title is available to stream unless you have verified it."){
  const input=prompt.trim().slice(0,3000);if(!input)return "Please send a question.";
+ if(env.AI){
+  const result=await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fp8-fast",{messages:[{role:"system",content:systemPrompt},{role:"user",content:input}],temperature:0.3,max_tokens:500}) as AIResult;
+  const answer=result.response||result.result?.response;
+  if(answer)return String(answer).slice(0,3500);
+  throw new Error("Workers AI returned no answer");
+ }
  if(env.GROQ_API_KEY||env.OPENAI_API_KEY){
   const groq=Boolean(env.GROQ_API_KEY),key=groq?env.GROQ_API_KEY!:env.OPENAI_API_KEY!;
   const endpoint=groq?"https://api.groq.com/openai/v1/chat/completions":"https://api.openai.com/v1/chat/completions";
