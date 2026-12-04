@@ -13,6 +13,12 @@ if ("serviceWorker" in navigator) {
 if ("caches" in window) {
  void window.caches.keys().then(keys=>Promise.all(keys.map(key=>window.caches.delete(key)))).catch(()=>{});
 }
+if ("indexedDB" in window && "databases" in window.indexedDB) {
+ void window.indexedDB.databases().then(items=>Promise.all(items.map(item=>item.name).filter((name):name is string=>Boolean(name)).map(name=>new Promise<void>(resolve=>{
+  const request=window.indexedDB.deleteDatabase(name);
+  request.onsuccess=()=>resolve();request.onerror=()=>resolve();request.onblocked=()=>resolve();
+ })))).catch(()=>{});
+}
 class ErrorBoundary extends Component<{children:ReactNode},{failed:boolean}>{
  state={failed:false};
  static getDerivedStateFromError(){return{failed:true}}
