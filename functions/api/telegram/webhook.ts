@@ -117,7 +117,6 @@ async function showFiles(env:Env,token:string,chatId:number,id:string,episode:st
 }
 async function handleCallback(env:Env,token:string,callback:TgCallback){
  const chatId=callback.message?.chat?.id;if(!chatId)return;
- await telegram(token,"answerCallbackQuery",{callback_query_id:callback.id});
  const data=callback.data||"";
  if(data==="home:search"){await sendMenu(token,chatId,"🔎 Send me the drama or movie title you want to find. You can type it naturally—even if you're unsure of the exact spelling.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"})]});return}
  if(data.startsWith("browse:")){await showBrowse(env,token,chatId,Math.max(0,Number(data.split(":")[1])||0));return}
@@ -134,7 +133,21 @@ export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
  let mismatch=0;for(let i=0;i<expected.length;i++)mismatch|=expected.charCodeAt(i)^received.charCodeAt(i);if(mismatch!==0)return json({ok:false},401);
  let update:TgUpdate;try{update=await request.json() as TgUpdate}catch{return json({ok:false},400)}
  if(update.channel_post){if(update.channel_post.chat?.id&&String(update.channel_post.text||"").trim().split(/\s+/)[0]?.split("@")[0]==="/vaultid"){try{await telegram(token,"sendMessage",{chat_id:update.channel_post.chat.id,text:"MaseNet Media Vault channel ID: "+update.channel_post.chat.id+"\nRemove this setup post after copying the ID."});return json({ok:true,vaultIdReported:true})}catch{return json({ok:false},502)}}try{return json({ok:true,channelPost:true,indexed:await indexVaultPost(env,update.channel_post)})}catch{return json({ok:false,error:"Vault index write failed."},500)}}
- if(update.callback_query){try{await handleCallback(env,token,update.callback_query);return json({ok:true,callback:true})}catch{return json({ok:false,error:"Could not complete that selection."},502)}}
+ if(update.callback_query){
+  const callback=update.callback_query;
+  // Acknowledge immediately so Telegram stops showing the button spinner,
+  // even if a KV read or a subsequent message send is slow or fails.
+  try{await telegram(token,"answerCallbackQuery",{callback_query_id:callback.id})}catch(error){console.error("Telegram callback acknowledgement failed",error)}
+  try{await handleCallback(env,token,callback);return json({ok:true,callback:true})}
+  catch(error){
+   console.error("MaseNet Media Vault callback failed",error);
+   const chatId=callback.message?.chat?.id;
+   if(chatId){try{await sendMenu(token,chatId,"I couldn't load that selection just now. Please try again, or return to the title list.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"}),row({text:"Search titles",callback_data:"home:search"})]})}catch(sendError){console.error("Callback fallback message failed",sendError)}}
+   // Return 200: Telegram should not keep retrying an interactive callback
+   // after the user has already received (or been offered) a recovery path.
+   return json({ok:true,callback:true,recovered:true})
+  }
+ }
  const message=update.message;const chatId=message?.chat?.id;const text=String(message?.text||"").trim();if(!chatId||!text)return json({ok:true,ignored:true});
  const webapp=(env.TELEGRAM_WEBAPP_URL||"https://masetv-cloudflare-migration.pages.dev").trim();
  const baseKeyboard={inline_keyboard:[row({text:"🔎 Search dramas & movies",callback_data:"home:search"}),row({text:"📚 Browse all titles",callback_data:"browse:0"}),row({text:"Open MaseNet",web_app:{url:webapp}})]};
