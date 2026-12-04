@@ -1,100 +1,28 @@
-import { withRouteDatabase } from "../../_shared/turso-runtime.ts";
-import type { TursoRuntimeEnv } from "../../_shared/turso-runtime.ts";
-interface Env extends TursoRuntimeEnv { TELEGRAM_BOT_TOKEN?: string; MASE_STREAM_BOT_TOKEN?: string; }
-const telegramBotToken = (env: Env) => String(env.TELEGRAM_BOT_TOKEN || env.MASE_STREAM_BOT_TOKEN || "").trim();
-const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
-async function hmac(key: BufferSource, data: string) {
-  const cryptoKey = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return new Uint8Array(await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(data)));
+interface Env { TELEGRAM_BOT_TOKEN?:string; }
+const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store","Pragma":"no-cache"}});
+const hex=(bytes:ArrayBuffer)=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+async function hmac(key:CryptoKey,data:string){return crypto.subtle.sign("HMAC",key,new TextEncoder().encode(data))}
+async function verifyInitData(initData:string,token:string){
+ const params=new URLSearchParams(initData);const supplied=params.get("hash")||"";if(!supplied)return null;params.delete("hash");
+ const authDate=Number(params.get("auth_date")||0);if(!authDate||Math.abs(Date.now()/1000-authDate)>86400)return null;
+ const check=[...params.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>k+"="+v).join("\n");
+ const seed=await crypto.subtle.importKey("raw",new TextEncoder().encode("WebAppData"),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const secret=await hmac(seed,token);const key=await crypto.subtle.importKey("raw",secret,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const calculated=hex(await hmac(key,check));if(calculated.length!==supplied.length)return null;
+ let diff=0;for(let i=0;i<calculated.length;i++)diff|=calculated.charCodeAt(i)^supplied.charCodeAt(i);if(diff!==0)return null;
+ try{return JSON.parse(params.get("user")||"{}") as {id?:number}}catch{return null}
 }
-const hex = (value: Uint8Array) => [...value].map(byte => byte.toString(16).padStart(2, "0")).join("");
-
-export const onRequestPost = async ({ request, env }: { request: Request; env: Env }) => withRouteDatabase(env, async ({ db }) => {
-  const botToken = telegramBotToken(env);
-  if (!botToken) return json({ error: "Telegram membership verification is not configured." }, 503);
-  const body = await request.json().catch(() => ({})) as { initData?: string };
-  const params = new URLSearchParams(String(body.initData || ""));
-  const hash = params.get("hash") || "";
-  params.delete("hash");
-  const authDate = Number(params.get("auth_date") || 0);
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  if (!hash || !Number.isSafeInteger(authDate) || authDate <= 0 || authDate > nowSeconds + 60 || nowSeconds - authDate > 86400) {
-    return json({ error: "Your Telegram session expired. Close and reopen MaseNet." }, 401);
-  }
-  const entries: Array<[string, string]> = [];
-  params.forEach((value, key) => entries.push([key, value]));
-  const checkString = entries.sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => key + "=" + value).join("\n");
-  const secret = await hmac(new TextEncoder().encode("WebAppData"), botToken);
-  const expected = hex(await hmac(secret, checkString));
-  if (expected.length !== hash.length) return json({ error: "Telegram session validation failed." }, 401);
-  let mismatch = 0;
-  for (let i = 0; i < expected.length; i++) mismatch |= expected.charCodeAt(i) ^ hash.charCodeAt(i);
-  if (mismatch !== 0) return json({ error: "Telegram session validation failed." }, 401);
-
-  let user: { id?: number | string } | null = null;
-  try { user = JSON.parse(params.get("user") || "null"); } catch {}
-  if (!user?.id) return json({ error: "Telegram user was not found." }, 401);
-  const chatId = String(user.id);
-
-  await db.prepare(`CREATE TABLE IF NOT EXISTS telegram_access_verification (
-    chat_id TEXT PRIMARY KEY,
-    masemedia_ok INTEGER NOT NULL DEFAULT 0,
-    moondramac_ok INTEGER NOT NULL DEFAULT 0,
-    membership_checked_at TEXT,
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`).run();
-  try { await db.prepare("ALTER TABLE telegram_access_verification ADD COLUMN membership_checked_at TEXT").run(); } catch { /* Existing column. */ }
-
-  const saved = await db.prepare(
-    "SELECT masemedia_ok,moondramac_ok,membership_checked_at FROM telegram_access_verification WHERE chat_id=?"
-  ).bind(chatId).first<{ masemedia_ok: number; moondramac_ok: number; membership_checked_at: string | null }>();
-  const checkedAt = saved?.membership_checked_at ? Date.parse(saved.membership_checked_at.replace(" ", "T") + "Z") : 0;
-  const membershipFresh = false; // Always re-check Telegram on entry so a new join is recognized immediately.
-  let membership = {
-    masemedia: membershipFresh && !!saved?.masemedia_ok,
-    moondramac: membershipFresh && !!saved?.moondramac_ok
-  };
-  const membershipCheckErrors: Partial<Record<"masemedia" | "moondramac", string>> = {};
-
-  if (!membershipFresh) {
-    const checks = await Promise.all(
-      ([["@MaseMediaTv", "masemedia"], ["@MoonDramaC", "moondramac"]] as const).map(async ([channel, key]) => {
-        try {
-          const response = await fetch("https://api.telegram.org/bot" + botToken + "/getChatMember?chat_id=" +
-            encodeURIComponent(channel) + "&user_id=" + encodeURIComponent(chatId), { signal: AbortSignal.timeout(8000) });
-          const result = await response.json().catch(() => ({})) as {
-            ok?: boolean; description?: string;
-            result?: { status?: string; is_member?: boolean };
-          };
-          if (!response.ok || !result.ok) {
-            membershipCheckErrors[key] = String(result.description || "Telegram could not confirm this channel membership.");
-            return false;
-          }
-          const status = String(result.result?.status || "");
-          return ["member", "administrator", "creator"].includes(status) ||
-            (status === "restricted" && result.result?.is_member === true);
-        } catch {
-          membershipCheckErrors[key] = "Telegram membership check is temporarily unavailable.";
-          return false;
-        }
-      })
-    );
-    membership.masemedia = checks[0];
-    membership.moondramac = checks[1];
-    const checksSucceeded = Object.keys(membershipCheckErrors).length === 0;
-    if (checksSucceeded) {
-      await db.prepare(
-        "INSERT INTO telegram_access_verification (chat_id,masemedia_ok,moondramac_ok,membership_checked_at,updated_at) VALUES (?,?,?,datetime('now'),datetime('now')) ON CONFLICT(chat_id) DO UPDATE SET masemedia_ok=excluded.masemedia_ok,moondramac_ok=excluded.moondramac_ok,membership_checked_at=datetime('now'),updated_at=datetime('now')"
-      ).bind(chatId, membership.masemedia ? 1 : 0, membership.moondramac ? 1 : 0).run();
-    }
-  }
-
-  const accessGranted = membership.masemedia && membership.moondramac;
-  return json({
-    ok: true,
-    membership,
-    membershipCheckErrors,
-    accessGranted,
-    missing: [!membership.masemedia ? "masemedia" : null, !membership.moondramac ? "moondramac" : null].filter(Boolean)
-  });
-});
+async function member(token:string,channel:string,userId:number){
+ const response=await fetch("https://api.telegram.org/bot"+token+"/getChatMember",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat_id:channel,user_id:userId})});
+ if(!response.ok)return false;const data=await response.json() as {ok?:boolean;result?:{status?:string;is_member?:boolean}};
+ return data.ok===true&&Boolean(data.result)&&( ["member","administrator","creator"].includes(data.result!.status||"") || (data.result!.status==="restricted"&&data.result!.is_member===true));
+}
+export const onRequestPost = async ({request,env}:{request:Request;env:Env})=>{
+ if(!env.TELEGRAM_BOT_TOKEN)return json({error:"Telegram membership verification is not configured."},503);
+ let body:{initData?:unknown};try{body=await request.json() as {initData?:unknown}}catch{return json({error:"Telegram Mini App data is required."},400)}
+ const user=await verifyInitData(String(body.initData||""),env.TELEGRAM_BOT_TOKEN);if(!user?.id)return json({error:"Open MaseNet from the official Telegram Mini App to verify membership."},401);
+ try{
+  const [main,drama]=await Promise.all([member(env.TELEGRAM_BOT_TOKEN,"@MaseMediaTv",user.id),member(env.TELEGRAM_BOT_TOKEN,"@MoonDramaC",user.id)]);
+  return json({ok:true,verified:main&&drama,channels:[{name:"MaseMediaTv",joined:main,url:"https://t.me/MaseMediaTv"},{name:"MoonDramaC",joined:drama,url:"https://t.me/MoonDramaC"}],youtubeUrl:"https://youtube.com/@masemedia_tv",stored:false});
+ }catch{return json({error:"Telegram could not verify membership just now. Please retry."},502)}
+};

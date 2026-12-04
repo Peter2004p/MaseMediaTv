@@ -1,35 +1,31 @@
-# MaseNet — Cloudflare Pages
+# MaseNet — no-storage rebuild
 
-MaseNet is deployed from the `cloudflare-migration` branch to the Cloudflare Pages project `masetv-cloudflare-migration`.
+MaseNet is a stateless discovery and external-media-link application.
 
-## Platform architecture
+## Non-negotiable architecture
+- Cloudflare Pages serves only website/application code.
+- No movies, dramas, episodes, subtitles, posters, or media files are uploaded or hosted by MaseNet.
+- No D1, Turso, R2, KV, Durable Objects, or persistent file store is bound to the Pages project.
+- No viewer accounts, profiles, watch history, watchlists, visitor identifiers, cookies, personal analytics, or saved AI conversations.
+- Catalogue searches are sent to external metadata providers and returned without application-side persistence or caching.
+- Playback accepts a direct external URL in page memory only. MaseNet does not proxy, transcode, cache, or re-host it.
+- The app clears retired browser storage and service-worker caches and expires the previous authentication cookies.
+- Legacy database-backed API and admin routes are retired at the edge and return HTTP 410.
 
-- **Frontend:** React, TypeScript and Vite.
-- **Hosting:** Cloudflare Pages.
-- **Backend:** Cloudflare Pages Functions.
-- **Database:** Cloudflare D1.
-- **Media assets:** Cloudflare R2 where configured.
-- **AI:** website assistant and Telegram bot integrations using configured AI credentials.
-- **Telegram:** bot webhook and Telegram Mini App authentication.
+## External services
+- Catalogue search uses TMDB when TMDB_API_KEY is configured. Without it, TVMaze is used for series discovery only.
+- Metadata and poster images are loaded directly from the provider's CDN.
+- Website and Telegram AI requests are stateless: the current message is sent to the configured AI provider, with no MaseNet conversation history.
+- Telegram Mini App membership is checked on demand using signed Telegram initData and Telegram's Bot API. User IDs and membership results are not written to MaseNet storage.
+- Membership checks cover the two Telegram channels. The YouTube channel is linked for users but is not identity-verified.
+- Telegram and AI providers may independently process or retain requests under their own policies. Cloudflare may also process standard network request metadata; MaseNet does not control provider-side retention.
 
-## Deployment
+## Playback
+- Direct MP4 and native HLS are supported by the browser.
+- HLS.js is used where native HLS is unavailable.
+- MKV files are not transcoded or proxied; users open the original source in a compatible external player.
+- Optional subtitles are direct external WebVTT URLs.
 
-- Production site: https://masetv-cloudflare-migration.pages.dev
-- Source branch: `cloudflare-migration`
-- Build command: `npm run build`
-- Output directory: `dist`
-
-Cloudflare Pages deploys automatically when commits are pushed to the connected branch. A successful build/deployment confirms that the artifact was built and published; it does not by itself prove that every authenticated workflow, media source, Telegram action or device-specific layout works end to end.
-
-## Quality checks
-
-- `npm run build` — production frontend build.
-- `npm run typecheck:functions` — TypeScript checks for Pages Functions.
-- `npm run test:telegram-e2e` — live Telegram access-gate test. Run only with the dedicated test account and environment variables described in the script.
-
-## Safety and operations
-
-- Never commit bot tokens, API keys, OAuth secrets or webhook secrets.
-- Do not reset production D1, administrator accounts, sessions or catalogue data during UI work.
-- Do not remove a feature solely because it appears unused. Confirm its route, API dependencies and persisted data before deprecating it.
-- Keep the AppDeploy source backup branch intact; it is a historical reference, not the active deployment target.
+## Build
+Run npm run build and npm run typecheck:functions.
+A successful build does not prove third-party provider availability or device-specific playback. Test the public catalogue, Telegram membership, AI provider, MP4/HLS playback and Android VLC handoff before declaring the rebuild complete.
