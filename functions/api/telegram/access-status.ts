@@ -5,7 +5,8 @@ async function hmac(key:CryptoKey,data:string){return crypto.subtle.sign("HMAC",
 async function verifyInitData(initData:string,token:string){
  const params=new URLSearchParams(initData);const supplied=params.get("hash")||"";if(!supplied)return null;params.delete("hash");
  const authDate=Number(params.get("auth_date")||0);if(!authDate||Math.abs(Date.now()/1000-authDate)>86400)return null;
- const check=[...params.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>k+"="+v).join("\n");
+ const entries:Array<[string,string]>=[];params.forEach((value,key)=>entries.push([key,value]));
+ const check=entries.sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>k+"="+v).join("\n");
  const seed=await crypto.subtle.importKey("raw",new TextEncoder().encode("WebAppData"),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
  const secret=await hmac(seed,token);const key=await crypto.subtle.importKey("raw",secret,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
  const calculated=hex(await hmac(key,check));if(calculated.length!==supplied.length)return null;
