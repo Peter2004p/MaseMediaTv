@@ -31,21 +31,24 @@ function normalizeSqlValue(value: unknown): SqlValue {
  * while D1 exposes binary SQL values as ArrayBuffer. Normalize result rows
  * to the D1 shape without changing the represented byte range.
  */
+function normalizeResultValue(value: unknown): unknown {
+  if (value instanceof Uint8Array) {
+    return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+  }
+  if (value instanceof ArrayBuffer) return value;
+  if (ArrayBuffer.isView(value)) {
+    return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+  }
+  return value;
+}
+
 function normalizeResultRow<T>(row: T): T {
   if (!row || typeof row !== "object" || row instanceof ArrayBuffer || ArrayBuffer.isView(row)) {
-    return row;
+    return normalizeResultValue(row) as T;
   }
   const normalized: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
-    if (value instanceof Uint8Array) {
-      normalized[key] = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
-    } else if (value instanceof ArrayBuffer) {
-      normalized[key] = value;
-    } else if (ArrayBuffer.isView(value)) {
-      normalized[key] = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
-    } else {
-      normalized[key] = value;
-    }
+    normalized[key] = normalizeResultValue(value);
   }
   return normalized as T;
 }
