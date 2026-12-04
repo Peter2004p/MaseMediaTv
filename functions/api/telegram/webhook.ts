@@ -7,10 +7,11 @@ interface Env extends StatelessAIEnv {
  TELEGRAM_MEDIA_VAULT_CHAT_ID?:string;
  MEDIA_VAULT?:KVNamespace;
 }
-type TgMessage={message_id?:number;chat?:{id?:number;type?:string};text?:string;caption?:string;video?:unknown;document?:unknown;audio?:unknown;animation?:unknown;photo?:unknown};
+type TgMedia={file_name?:string;mime_type?:string};
+type TgMessage={message_id?:number;chat?:{id?:number;type?:string};text?:string;caption?:string;video?:TgMedia;document?:TgMedia;audio?:TgMedia;animation?:TgMedia;photo?:unknown};
 type TgCallback={id:string;data?:string;message?:TgMessage};
 type TgUpdate={message?:TgMessage;channel_post?:TgMessage;callback_query?:TgCallback};
-type VaultItem={chatId:number;messageId:number;title:string;episode:number|null;mediaType:string;caption:string;createdAt:number};
+type VaultItem={chatId:number;messageId:number;title:string;episode:number|null;quality:string|null;fileName:string|null;mediaType:string;caption:string;createdAt:number};
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
 async function telegram(token:string,method:string,payload:Record<string,unknown>){
  const response=await fetch("https://api.telegram.org/bot"+token+"/"+method,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
@@ -24,16 +25,36 @@ function externalHttpsUrl(value:string):string|null{
 }
 function normalizeTitle(value:string){return value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim().replace(/\s+/g," ")}
 function titleToken(title:string){let h=2166136261;for(let i=0;i<title.length;i++){h^=title.charCodeAt(i);h=Math.imul(h,16777619)}return (h>>>0).toString(36)}
-function episodeNumber(value:string){const m=value.match(/\b(?:episode|ep|e)\s*[-:#]?\s*0*(\d{1,4})\b/i);return m?Number(m[1]):null}
+function episodeNumber(value:string){const seasonEpisode=value.match(/\bS\d{1,2}\s*E\s*0*(\d{1,4})\b/i);if(seasonEpisode)return Number(seasonEpisode[1]);const m=value.match(/\b(?:episode|ep|e)\s*[-:#]?\s*0*(\d{1,4})\b/i);return m?Number(m[1]):null}
+function qualityLabel(value:string):string|null{
+ const text=value.toLowerCase().replace(/[._-]+/g," ");
+ const match=text.match(/\b(2160|1440|1080|720|540|480|360|240)\s*p\b|\b(4k|2k|uhd|fhd|hd|sd)\b/i);
+ if(!match)return null;
+ const raw=(match[1]||match[2]).toLowerCase();
+ const labels:Record<string,string>={2160:"2160p (4K)",1440:"1440p",1080:"1080p",720:"720p",540:"540p",480:"480p",360:"360p",240:"240p","4k":"2160p (4K)","2k":"1440p",uhd:"2160p (4K)",fhd:"1080p",hd:"HD",sd:"SD"};
+ return labels[raw]||null;
+}
 function parseVaultPost(message:TgMessage):VaultItem|null{
- const caption=String(message.caption||message.text||"").trim();if(!caption||!message.chat?.id||!message.message_id)return null;
- const first=caption.split(/\r?\n/).map(x=>x.trim()).find(Boolean)||"";
- const episode=episodeNumber(caption);
- const title=normalizeTitle(first.replace(/\b(?:episode|ep|e)\s*[-:#]?\s*0*\d{1,4}\b/i,"").replace(/[|—–:]+$/,""));
+ const caption=String(message.caption||message.text||"").trim();
+ if(!message.chat?.id||!message.message_id)return null;
+ const media=message.video||message.document||message.audio||message.animation;
+ const fileName=String(media?.file_name||"").trim()||null;
+ const sourceText=[caption,fileName||""].filter(Boolean).join("\n");
+ const first=caption.split(/\r?\n/).map(x=>x.trim()).find(Boolean)||fileName||"";
+ const episode=episodeNumber(sourceText);
+ const withoutExtension=first.replace(/\.[a-z0-9]{2,5}$/i,"");
+ const cleaned=withoutExtension
+  .replace(/\bS\d{1,2}\s*E\s*0*\d{1,4}\b/i," ")
+  .replace(/\b(?:episode|ep|e)\s*[-:#]?\s*0*\d{1,4}\b/i," ")
+  .replace(/\b(?:2160|1440|1080|720|540|480|360|240)\s*p\b|\b(?:4k|2k|uhd|fhd|hd|sd)\b/ig," ")
+  .replace(/\b(?:480p|720p|1080p|2160p)\b/ig," ")
+  .replace(/\b(?:x264|x265|h264|h265|hevc|av1|web[- ]?dl|webrip|bluray|brrip|hdr|10bit)\b/ig," ")
+  .replace(/[|—–:]+$/,"").trim();
+ const title=normalizeTitle(cleaned);
  if(title.length<2)return null;
  const mediaType=message.video?"video":message.document?"document":message.audio?"audio":message.animation?"animation":message.photo?"photo":"text";
  if(mediaType==="text")return null;
- return {chatId:message.chat.id,messageId:message.message_id,title,episode,mediaType,caption:caption.slice(0,1000),createdAt:Date.now()};
+ return {chatId:message.chat.id,messageId:message.message_id,title,episode,quality:qualityLabel(sourceText),fileName,mediaType,caption:caption.slice(0,1000),createdAt:Date.now()};
 }
 async function indexVaultPost(env:Env,message:TgMessage){
  const vault=env.MEDIA_VAULT;const configured=Number(env.TELEGRAM_MEDIA_VAULT_CHAT_ID);
@@ -90,8 +111,9 @@ async function showFiles(env:Env,token:string,chatId:number,id:string,episode:st
  const title=await env.MEDIA_VAULT?.get("series-token:"+id);if(!title)return;
  const items=await getItems(env,title);const matches=items.filter(x=>episode==="x"?x.episode===null:x.episode===Number(episode));
  if(!matches.length){await sendMenu(token,chatId,"No file result is available for that episode.",{inline_keyboard:[row({text:"Back to episodes",callback_data:"episodes:"+id+":0"})]});return}
- const buttons=matches.slice(0,12).map((item,i)=>row({text:item.mediaType.toUpperCase()+" • File "+(i+1),callback_data:"file:"+item.messageId}));
- await sendMenu(token,chatId,"📁 "+title+" — "+(episode==="x"?"Special":"Episode "+episode)+"\nChoose a file to receive the original Telegram post.",{inline_keyboard:[...buttons,row({text:"Back to episodes",callback_data:"episodes:"+id+":0"})]});
+ const buttons=matches.slice(0,12).map((item,i)=>row({text:(item.quality||"Quality unknown")+" • "+item.mediaType.toUpperCase()+" • File "+(i+1),callback_data:"file:"+item.messageId}));
+ const details=matches.slice(0,12).map((item,i)=>(i+1)+". "+(item.fileName||item.mediaType.toUpperCase())+" — "+(item.quality||"Quality unknown")).join("\n");
+ await sendMenu(token,chatId,"📁 "+title+" — "+(episode==="x"?"Special":"Episode "+episode)+"\n\n"+details+"\n\nChoose a file to receive the original Telegram post.",{inline_keyboard:[...buttons,row({text:"Back to episodes",callback_data:"episodes:"+id+":0"})]});
 }
 async function handleCallback(env:Env,token:string,callback:TgCallback){
  const chatId=callback.message?.chat?.id;if(!chatId)return;
