@@ -25,13 +25,13 @@ function externalHttpsUrl(value:string):string|null{
 }
 function normalizeTitle(value:string){return value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim().replace(/\s+/g," ")}
 function titleToken(title:string){let h=2166136261;for(let i=0;i<title.length;i++){h^=title.charCodeAt(i);h=Math.imul(h,16777619)}return (h>>>0).toString(36)}
-function episodeNumber(value:string){const m=value.match(/\b(?:episode|ep|e)\s*[-:#]?\s*0*(\d{1,4})\b/i);return m?Number(m[1]):null}
+function episodeNumber(value:string){const seasonEpisode=value.match(/\bS\d{1,2}\s*E\s*0*(\d{1,4})\b/i);if(seasonEpisode)return Number(seasonEpisode[1]);const m=value.match(/\b(?:episode|ep|e)\s*[-:#]?\s*0*(\d{1,4})\b/i);return m?Number(m[1]):null}
 function qualityLabel(value:string):string|null{
  const text=value.toLowerCase().replace(/[._-]+/g," ");
  const match=text.match(/\b(2160|1440|1080|720|540|480|360|240)\s*p\b|\b(4k|2k|uhd|fhd|hd|sd)\b/i);
  if(!match)return null;
  const raw=(match[1]||match[2]).toLowerCase();
- const labels:Record<string,string>={2160:"2160p (4K)",1440:"1440p",1080:"1080p",720:"720p",540:"540p",480:"480p",360:"360p",240:"240p",4k:"2160p (4K)",2k:"1440p",uhd:"2160p (4K)",fhd:"1080p",hd:"HD",sd:"SD"};
+ const labels:Record<string,string>={2160:"2160p (4K)",1440:"1440p",1080:"1080p",720:"720p",540:"540p",480:"480p",360:"360p",240:"240p","4k":"2160p (4K)","2k":"1440p",uhd:"2160p (4K)",fhd:"1080p",hd:"HD",sd:"SD"};
  return labels[raw]||null;
 }
 function parseVaultPost(message:TgMessage):VaultItem|null{
@@ -44,6 +44,7 @@ function parseVaultPost(message:TgMessage):VaultItem|null{
  const episode=episodeNumber(sourceText);
  const withoutExtension=first.replace(/\.[a-z0-9]{2,5}$/i,"");
  const cleaned=withoutExtension
+  .replace(/\bS\d{1,2}\s*E\s*0*\d{1,4}\b/i," ")
   .replace(/\b(?:episode|ep|e)\s*[-:#]?\s*0*\d{1,4}\b/i," ")
   .replace(/\b(?:2160|1440|1080|720|540|480|360|240)\s*p\b|\b(?:4k|2k|uhd|fhd|hd|sd)\b/ig," ")
   .replace(/\b(?:480p|720p|1080p|2160p)\b/ig," ")
