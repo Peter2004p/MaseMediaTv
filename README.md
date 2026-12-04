@@ -1,35 +1,19 @@
-# MaseNet — Cloudflare Pages
+# MaseNet — no-storage rebuild
 
-MaseNet is deployed from the `cloudflare-migration` branch to the Cloudflare Pages project `masetv-cloudflare-migration`.
+MaseNet is a stateless discovery and external-media-link application.
 
-## Platform architecture
+## Non-negotiable architecture
+- Cloudflare Pages serves only website/application code.
+- No movies, dramas, episodes, subtitles, posters, or media files are uploaded or hosted by MaseNet.
+- No D1, Turso, R2, KV, Durable Objects, or persistent file store.
+- No viewer accounts, profiles, watch history, watchlists, visitor IDs, cookies, personal analytics, or saved AI conversations.
+- Catalogue searches are sent to an external metadata provider and returned without application-side persistence or caching.
+- Playback accepts a direct external URL in page memory only. MaseNet does not proxy, transcode, cache, or re-host it.
+- Legacy API routes are retired at the edge and return HTTP 410.
 
-- **Frontend:** React, TypeScript and Vite.
-- **Hosting:** Cloudflare Pages.
-- **Backend:** Cloudflare Pages Functions.
-- **Database:** Cloudflare D1.
-- **Media assets:** Cloudflare R2 where configured.
-- **AI:** website assistant and Telegram bot integrations using configured AI credentials.
-- **Telegram:** bot webhook and Telegram Mini App authentication.
+## External catalogue
+The search endpoint uses TMDB when the TMDB_API_KEY Pages secret is configured. Without it, the app falls back to TVMaze for series discovery only. Metadata and poster images are loaded directly from the provider's CDN. Provider privacy and availability policies apply.
 
-## Deployment
-
-- Production site: https://masetv-cloudflare-migration.pages.dev
-- Source branch: `cloudflare-migration`
-- Build command: `npm run build`
-- Output directory: `dist`
-
-Cloudflare Pages deploys automatically when commits are pushed to the connected branch. A successful build/deployment confirms that the artifact was built and published; it does not by itself prove that every authenticated workflow, media source, Telegram action or device-specific layout works end to end.
-
-## Quality checks
-
-- `npm run build` — production frontend build.
-- `npm run typecheck:functions` — TypeScript checks for Pages Functions.
-- `npm run test:telegram-e2e` — live Telegram access-gate test. Run only with the dedicated test account and environment variables described in the script.
-
-## Safety and operations
-
-- Never commit bot tokens, API keys, OAuth secrets or webhook secrets.
-- Do not reset production D1, administrator accounts, sessions or catalogue data during UI work.
-- Do not remove a feature solely because it appears unused. Confirm its route, API dependencies and persisted data before deprecating it.
-- Keep the AppDeploy source backup branch intact; it is a historical reference, not the active deployment target.
+## Build
+Run npm run build and npm run typecheck:functions.
+A successful build does not prove third-party provider availability or device-specific playback. Test direct MP4/HLS links in supported browsers and open MKV source links in a compatible external player.
