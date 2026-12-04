@@ -87,10 +87,10 @@ export const onRequestPost = async ({
     client = createClient({ url, authToken });
 
     // Never adopt or clear a pre-existing object with this reserved test name.
-    const existing = await client.execute(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
-      [testTable]
-    );
+        const existing = await client.execute({
+      sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+      args: [testTable]
+    });
     if (existing.rows.length > 0) {
       return json({
         ok: false,
@@ -124,20 +124,20 @@ export const onRequestPost = async ({
       sql: `INSERT INTO ${testTable}(id,label) VALUES (?,?)`,
       args: [10, "before-update"]
     });
-    const inserted = await client.execute(
-      `SELECT label FROM ${testTable} WHERE id = ?`,
-      [10]
-    );
+        const inserted = await client.execute({
+      sql: "SELECT label FROM " + testTable + " WHERE id = ?",
+      args: [10]
+    });
     checks.insertAndRead = inserted.rows[0]?.label === "before-update";
 
     await client.execute({
       sql: `UPDATE ${testTable} SET label = ? WHERE id = ?`,
       args: ["after-update", 10]
     });
-    const updated = await client.execute(
-      `SELECT label FROM ${testTable} WHERE id = ?`,
-      [10]
-    );
+        const updated = await client.execute({
+      sql: "SELECT label FROM " + testTable + " WHERE id = ?",
+      args: [10]
+    });
     checks.update = updated.rows[0]?.label === "after-update";
 
     await client.execute({
