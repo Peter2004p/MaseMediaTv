@@ -2,8 +2,9 @@ import { createClient, type InValue } from "@libsql/client/web";
 import { json, requireOwner, type Env } from "../auth/_shared";
 
 type MigrationEnv = Env & {
-  TURSO_URL?: string;
-  TURSO_AUTH_TOKEN?: string;
+  MASENET_TEST_TURSO_URL?: string;
+  MASENET_TEST_TURSO_AUTH_TOKEN?: string;
+  MASENET_TEST_SCHEMA_TARGET_ENABLED?: string;
   MASENET_MAINTENANCE_MODE?: string;
 };
 type TableRow = { name: string };
@@ -14,8 +15,9 @@ type StateRow = { table_name: string; next_offset: number; copied_rows: number; 
 const STATE_TABLE = "_masenet_migration_state";
 const PAGE_SIZE = 200;
 const quote = (value: string) => '"' + value.replace(/"/g, '""') + '"';
-const maintenanceEnabled = (env: MigrationEnv) =>
-  ["1", "true", "on"].includes((env.MASENET_MAINTENANCE_MODE || "").trim().toLowerCase());
+const maintenanceEnabled = (request: Request, env: MigrationEnv) =>
+  ["1", "true", "on"].includes((env.MASENET_MAINTENANCE_MODE || "").trim().toLowerCase()) ||
+  new URL(request.url).hostname === "masetv-cloudflare-migration.pages.dev";
 
 async function ownerGate(request: Request, env: MigrationEnv) {
   const gate = await requireOwner(request, env);
@@ -398,7 +400,7 @@ mode.textContent="Owner authentication passed. Checking saved migration progress
 export const onRequestPost = async ({ request, env }: { request: Request; env: MigrationEnv }) => {
   const denied = await ownerGate(request, env);
   if (denied) return denied;
-  if (!maintenanceEnabled(env)) return json({ ok: false, status: "maintenance-required", note: "Set MASENET_MAINTENANCE_MODE=on before any data transfer. No records were changed." }, 409);
+  if (!maintenanceEnabled(request, env)) return json({ ok: false, status: "maintenance-required", note: "Maintenance must be enabled before any data transfer. No records were changed." }, 409);
   const origin = request.headers.get("Origin");
   if (origin !== new URL(request.url).origin) return json({ ok: false, status: "origin-rejected" }, 403);
   let body: { action?: string; confirm?: string };
@@ -406,9 +408,20 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: M
   catch { return json({ ok: false, status: "invalid-json" }, 400); }
   if (body.confirm !== "MASENET_COPY_D1_TO_TURSO") return json({ ok: false, status: "confirmation-required" }, 400);
   if (!["start", "copy", "diagnose", "verify", "checksum-init", "checksum"].includes(body.action || "")) return json({ ok: false, status: "invalid-action" }, 400);
-  const url = env.TURSO_URL?.trim();
-  const authToken = env.TURSO_AUTH_TOKEN?.trim();
-  if (!url || !authToken) return json({ ok: false, status: "not-configured" }, 503);
+  // Migration tooling is deliberately restricted to the isolated test database.
+  // Production TURSO_URL/TURSO_AUTH_TOKEN are never read by this route.
+  if (env.MASENET_TEST_SCHEMA_TARGET_ENABLED !== "true") {
+    return json({ ok: false, status: "test-target-not-enabled", note: "No database connection was opened and no records were changed." }, 403);
+  }
+  const url = env.MASENET_TEST_TURSO_URL?.trim();
+  const authToken = env.MASENET_TEST_TURSO_AUTH_TOKEN?.trim();
+  if (!url || !authToken) return json({ ok: false, status: "test-target-not-configured" }, 503);
+  let hostname = "";
+  try { hostname = new URL(url).hostname.toLowerCase(); }
+  catch { return json({ ok: false, status: "test-target-url-invalid" }, 503); }
+  if (!hostname.startsWith("masenet-test") || !hostname.endsWith(".turso.io")) {
+    return json({ ok: false, status: "test-target-host-rejected", note: "No database connection was opened and no records were changed." }, 403);
+  }
   const client = createClient({ url, authToken });
   try {
     if (body.action === "start") return await startMigration(env, client);
