@@ -10,7 +10,9 @@ async function telegram(token:string,method:string,payload:Record<string,unknown
 export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
  const token=env.TELEGRAM_BOT_TOKEN;if(!token)return json({ok:false,error:"Bot is not configured."},503);
  const expected=env.TELEGRAM_WEBHOOK_SECRET||"";const received=request.headers.get("X-Telegram-Bot-Api-Secret-Token")||"";
- if(expected&&received!==expected)return json({ok:false},401);
+ if(!expected)return json({ok:false,error:"Webhook secret is not configured."},503);
+ if(received.length!==expected.length)return json({ok:false},401);
+ let mismatch=0;for(let i=0;i<expected.length;i++)mismatch|=expected.charCodeAt(i)^received.charCodeAt(i);if(mismatch!==0)return json({ok:false},401);
  let update:{message?:{chat?:{id?:number};text?:string;from?:{first_name?:string}}};try{update=await request.json() as typeof update}catch{return json({ok:false},400)}
  const message=update.message;const chatId=message?.chat?.id;const text=String(message?.text||"").trim();if(!chatId||!text)return json({ok:true,ignored:true});
  const webapp=(env.TELEGRAM_WEBAPP_URL||"https://masetv-cloudflare-migration.pages.dev").trim();
@@ -25,4 +27,4 @@ export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
  try{await telegram(token,"sendMessage",{chat_id:chatId,text:reply.slice(0,3900),reply_markup:keyboard,disable_web_page_preview:true});return json({ok:true,stored:false,history:false})}
  catch{return json({ok:false,error:"Message delivery failed."},502)}
 };
-export const onRequestGet:PagesFunction<Env>=async()=>json({service:"MaseNet stateless Telegram bot",configured:true,storage:false});
+export const onRequestGet:PagesFunction<Env>=async({env})=>json({service:"MaseNet stateless Telegram bot",configured:Boolean(env.TELEGRAM_BOT_TOKEN&&env.TELEGRAM_WEBHOOK_SECRET),storage:false,history:false});
