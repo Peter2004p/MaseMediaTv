@@ -3,6 +3,16 @@ import {createRoot} from "react-dom/client";
 import NoStorageApp from "./NoStorageApp";
 import "./index.css";
 import "./no-storage.css";
+
+// Remove browser-side state left by the retired account/profile implementation.
+// This origin is now intentionally stateless.
+try { window.localStorage.clear(); window.sessionStorage.clear(); } catch {}
+if ("serviceWorker" in navigator) {
+ void navigator.serviceWorker.getRegistrations().then(items=>Promise.all(items.map(item=>item.unregister()))).catch(()=>{});
+}
+if ("caches" in window) {
+ void window.caches.keys().then(keys=>Promise.all(keys.map(key=>window.caches.delete(key)))).catch(()=>{});
+}
 class ErrorBoundary extends Component<{children:ReactNode},{failed:boolean}>{
  state={failed:false};
  static getDerivedStateFromError(){return{failed:true}}
