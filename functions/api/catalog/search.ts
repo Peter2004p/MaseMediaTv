@@ -24,7 +24,7 @@ export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
   const tvData=tvResponse.ok?await tvResponse.json() as Array<{show?:Record<string,unknown>}>:[];
   const wikiData=wikiResponse.ok?await wikiResponse.json() as {search?:Array<{id?:string;label?:string;description?:string}>}:{search:[]};
   const series:Result[]=tvData.slice(0,16).flatMap(entry=>{const s=entry.show;if(!s)return[];const img=s.image as {medium?:string}|null;return[{id:"tvmaze-"+String(s.id),title:clean(s.name),kind:"series" as const,year:String(s.premiered||"").slice(0,4),overview:clean(s.summary),poster:img?.medium||"",source:"tvmaze" as const}]});
-  const movies:Result[]=(wikiData.search||[]).filter(item=>/\\b(film|movie)\\b/i.test(item.description||"")).slice(0,8).map(item=>({id:"wikidata-"+String(item.id),title:clean(item.label),kind:"movie" as const,year:(item.description||"").match(/\\b(?:18|19|20)\\d{2}\\b/)?.[0]||"",overview:clean(item.description),poster:"",source:"wikidata" as const}));
+  const movies:Result[]=(wikiData.search||[]).filter(item=>/\b(film|movie)\b/i.test(item.description||"")).slice(0,8).map(item=>({id:"wikidata-"+String(item.id),title:clean(item.label),kind:"movie" as const,year:(item.description||"").match(/\b(?:18|19|20)\d{2}\b/)?.[0]||"",overview:clean(item.description),poster:"",source:"wikidata" as const}));
   const results=[...series,...movies].slice(0,24);
   return json({results,notice:"Catalogue information comes from external providers. Some titles may have limited descriptions or no poster."});
  }catch{return json({error:"The external catalogue could not be reached. Please try again."},502)}
