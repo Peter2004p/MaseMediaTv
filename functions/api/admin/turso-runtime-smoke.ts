@@ -220,3 +220,67 @@ export const onRequestPost = async ({
     note
   }, responseStatus);
 };
+
+
+export const onRequestGet = async ({
+  request,
+  env
+}: {
+  request: Request;
+  env: SmokeEnv;
+}) => {
+  const gate = await guardedOwnerGate(request, env);
+  if (gate.response) return gate.response;
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MaseNet · Turso runtime test</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#080a09;color:#f4f0e8}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box}
+main{width:min(100%,560px);padding:28px;border:1px solid #39372f;border-radius:22px;background:#111310}
+h1{font-size:23px;margin:0 0 12px}
+p{color:#bdb9af;line-height:1.55}
+button{width:100%;padding:15px;border:0;border-radius:12px;background:#d8c18a;color:#15130f;font-weight:700;font-size:16px}
+button:disabled{opacity:.55}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#d8c18a}
+small{color:#aaa}
+</style>
+</head>
+<body><main>
+<h1>MaseNet · Isolated Turso runtime test</h1>
+<p>This checks basic reads, writes, updates, deletes and transaction rollback against the isolated <strong>masenet-test</strong> database only.</p>
+<p><strong>No MaseNet application records are copied.</strong> The test creates a temporary table, runs test operations, and verifies that the table is removed. Production remains on D1.</p>
+<button id="run">Run isolated database test</button>
+<p id="status" role="status">Only continue if you are signed in as the MaseNet owner.</p>
+<pre id="result"></pre>
+<small>Owner authentication, test-target flag, and test-database hostname checks are enforced server-side.</small>
+</main>
+<script>
+const button=document.getElementById("run");
+button.addEventListener("click",async()=>{
+ if(!confirm("Run read/write/update/delete and rollback tests on the isolated masenet-test database? No application records will be copied."))return;
+ button.disabled=true;
+ document.getElementById("status").textContent="Running isolated database checks…";
+ try{
+  const response=await fetch(location.pathname,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:"RUN_ISOLATED_TURSO_SMOKE_TEST"})});
+  const data=await response.json();
+  document.getElementById("result").textContent=JSON.stringify(data,null,2);
+  document.getElementById("status").textContent=response.ok&&data.status==="all-checks-passed"?"All isolated database checks passed.":"Test did not pass completely. Review the result before retrying.";
+ }catch(error){
+  document.getElementById("status").textContent="Request failed. Check the result before retrying.";
+  document.getElementById("result").textContent=String(error);
+ }
+ button.disabled=false;
+});
+</script></body></html>`;
+  return new Response(html, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store"
+    }
+  });
+};
