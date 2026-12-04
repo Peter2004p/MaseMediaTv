@@ -1,8 +1,11 @@
-# Stateless MaseNet Pages app — no persistent data or media bindings
+# MaseNet Pages app — Telegram vault stores metadata references only; no media is hosted.
 name = "masetv-cloudflare-migration"
 pages_build_output_dir = "dist"
 compatibility_date = "2026-10-18"
-# Intentionally no D1, R2, KV, Durable Objects, or media-storage bindings.
+
+[[kv_namespaces]]
+binding = "MEDIA_VAULT"
+id = "f8e90aa6a8d342a78285c1866f3745bd"
 
 [ai]
 binding = "AI"
