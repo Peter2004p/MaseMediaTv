@@ -18,7 +18,8 @@
     "@capacitor/core": "^7.0.0",
     "@capacitor/app": "^7.0.0",
     "@capacitor/browser": "^7.0.0",
-    "@libsql/client": "^0.17.0"
+    "@libsql/client": "^0.17.0",
+    "hls.js": "^1.6.15"
   },
   "overrides": {
     "@babel/core": "7.29.7",
