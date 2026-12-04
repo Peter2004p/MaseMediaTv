@@ -45,7 +45,12 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: T
     const insert=await db.prepare(`INSERT INTO "${table}" (id,label,enabled,payload) VALUES (?,?,?,?)`).bind(10,"adapter-row",true,bytes).run();
     const row=await db.prepare(`SELECT id,label,enabled,payload FROM "${table}" WHERE id=?`).bind(10).first<{id:number;label:string;enabled:number;payload:Uint8Array}>();
     checks.bindRunFirst=insert.success && Number(row?.id)===10 && row?.label==="adapter-row" && Number(row?.enabled)===1;
-    checks.binaryBinding=row?.payload instanceof Uint8Array && Array.from(row.payload).join(",")==="17,34,51,68";
+    const payloadBytes = row?.payload instanceof ArrayBuffer
+      ? new Uint8Array(row.payload)
+      : ArrayBuffer.isView(row?.payload)
+        ? new Uint8Array(row.payload.buffer, row.payload.byteOffset, row.payload.byteLength)
+        : null;
+    checks.binaryBinding=payloadBytes !== null && Array.from(payloadBytes).join(",")==="17,34,51,68";
     const all=await db.prepare(`SELECT id,label FROM "${table}"`).all<{id:number;label:string}>();
     checks.allD1Shape=all.success && all.results.length===1 && all.meta.served_by==="turso";
 
