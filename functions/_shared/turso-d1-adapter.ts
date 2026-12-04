@@ -26,6 +26,33 @@ function normalizeSqlValue(value: unknown): SqlValue {
   throw new TypeError("Unsupported SQL binding value. Use null, string, number, bigint, boolean, ArrayBuffer, or Uint8Array.");
 }
 
+/**
+ * libSQL's web client can expose SQLite BLOB columns as typed-array views,
+ * while D1 exposes binary SQL values as ArrayBuffer. Normalize result rows
+ * to the D1 shape without changing the represented byte range.
+ */
+function normalizeResultValue(value: unknown): unknown {
+  if (value instanceof Uint8Array) {
+    return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+  }
+  if (value instanceof ArrayBuffer) return value;
+  if (ArrayBuffer.isView(value)) {
+    return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+  }
+  return value;
+}
+
+function normalizeResultRow<T>(row: T): T {
+  if (!row || typeof row !== "object" || row instanceof ArrayBuffer || ArrayBuffer.isView(row)) {
+    return normalizeResultValue(row) as T;
+  }
+  const normalized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row as Record<string, unknown>)) {
+    normalized[key] = normalizeResultValue(value);
+  }
+  return normalized as T;
+}
+
 type D1LikeResult<T = unknown> = {
   success: true;
   results: T[];
@@ -73,7 +100,7 @@ export class TursoPreparedStatement {
     const result = await this.client.execute({ sql: this.sql, args: this.values as never[] });
     return {
       success: true,
-      results: result.rows as unknown as T[],
+      results: result.rows.map(row => normalizeResultRow(row)) as unknown as T[],
       meta: {
         changes: result.rowsAffected,
         last_row_id: result.lastInsertRowid == null ? null : Number(result.lastInsertRowid),
@@ -88,8 +115,8 @@ export class TursoPreparedStatement {
     const result = await this.client.execute({ sql: this.sql, args: this.values as never[] });
     const row = result.rows[0];
     if (!row) return null;
-    if (columnName) return (row as unknown as Record<string, unknown>)[columnName] as T ?? null;
-    return row as unknown as T;
+    if (columnName) return normalizeResultRow((row as unknown as Record<string, unknown>)[columnName]) as T ?? null;
+    return normalizeResultRow(row) as unknown as T;
   }
 
   async run(): Promise<D1LikeRunResult> {
@@ -140,7 +167,7 @@ export class TursoD1Adapter {
     );
     return results.map(result => ({
       success: true,
-      results: result.rows as unknown as T[],
+      results: result.rows.map(row => normalizeResultRow(row)) as unknown as T[],
       meta: {
         changes: result.rowsAffected,
         last_row_id: result.lastInsertRowid == null ? null : Number(result.lastInsertRowid),

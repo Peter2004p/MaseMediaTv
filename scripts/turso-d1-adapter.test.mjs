@@ -121,6 +121,15 @@ test("bind accepts ArrayBuffer views and forwards their exact bytes", async () =
   assert.deepEqual([...client.calls.execute[0].args[0]], [4, 7]);
 });
 
+test("binary result values are normalized to D1 ArrayBuffer shape", async () => {
+  const backing = new Uint8Array([99, 17, 34, 51, 68, 99]);
+  const client = fakeClient({ executeResults: [result([{ payload: backing.subarray(1, 5) }])] });
+  const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
+  const row = await db.prepare("SELECT payload FROM blobs").first();
+  assert.equal(row.payload instanceof ArrayBuffer, true);
+  assert.deepEqual([...new Uint8Array(row.payload)], [17, 34, 51, 68]);
+});
+
 test("bind rejects unsupported values instead of forwarding invalid SQL arguments", () => {
   const client = fakeClient();
   const db = TursoD1Adapter.connect({ url: "libsql://example", authToken: "token" }, () => client);
