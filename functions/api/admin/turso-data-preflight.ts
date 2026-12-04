@@ -1,7 +1,11 @@
 import { createClient } from "@libsql/client/web";
 import { cookie, json, ownerEmail, sha256, type Env } from "../auth/_shared";
 
-type PreflightEnv = Env & { TURSO_URL?: string; TURSO_AUTH_TOKEN?: string; ADMIN_EMAIL?: string };
+type PreflightEnv = Env & {
+  MASENET_TEST_TURSO_URL?: string;
+  MASENET_TEST_TURSO_AUTH_TOKEN?: string;
+  MASENET_TEST_SCHEMA_TARGET_ENABLED?: string;
+};
 type TableRow = { name: string };
 type CountRow = { table: string; d1: number; turso: number; difference: number };
 const quoteIdentifier = (value: string) => `"${value.replace(/"/g, '""')}"`;
@@ -19,9 +23,36 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: Pr
   `).bind(await sha256(sessionToken), owner).first<{ id: string }>();
   if (!admin) return json({ error: "MaseNet owner access required" }, 403);
 
-  const url = env.TURSO_URL?.trim();
-  const authToken = env.TURSO_AUTH_TOKEN?.trim();
-  if (!url || !authToken) return json({ ok: false, service: "turso-data-preflight", status: "not-configured" }, 503);
+  // This diagnostic must never use the populated production Turso credentials.
+  if (env.MASENET_TEST_SCHEMA_TARGET_ENABLED !== "true") {
+    return json({
+      ok: false,
+      service: "turso-data-preflight",
+      status: "test-target-not-enabled",
+      note: "No Turso database was contacted. Enable the isolated test target before running this read-only comparison."
+    }, 403);
+  }
+
+  const url = env.MASENET_TEST_TURSO_URL?.trim();
+  const authToken = env.MASENET_TEST_TURSO_AUTH_TOKEN?.trim();
+  if (!url || !authToken) {
+    return json({ ok: false, service: "turso-data-preflight", status: "test-target-not-configured" }, 503);
+  }
+
+  let hostname = "";
+  try {
+    hostname = new URL(url).hostname.toLowerCase();
+  } catch {
+    return json({ ok: false, service: "turso-data-preflight", status: "test-target-url-invalid" }, 503);
+  }
+  if (!hostname.startsWith("masenet-test") || !hostname.endsWith(".turso.io")) {
+    return json({
+      ok: false,
+      service: "turso-data-preflight",
+      status: "test-target-host-rejected",
+      note: "The configured URL is not an isolated masenet-test Turso host. No database connection was opened."
+    }, 403);
+  }
 
   const client = createClient({ url, authToken });
   let stage = "connect-and-list-tables";
@@ -35,7 +66,12 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: Pr
     const missingInTurso = d1Names.filter(name => !tursoNames.includes(name));
     const extraInTurso = tursoNames.filter(name => !d1Names.includes(name));
     if (missingInTurso.length || extraInTurso.length) {
-      return json({ ok: false, service: "turso-data-preflight", status: "schema-not-ready", d1Tables: d1Names.length, tursoTables: tursoNames.length, missingInTurso, extraInTurso, note: "No application records were read or changed. Resolve schema differences before data migration." }, 409);
+      return json({
+        ok: false, service: "turso-data-preflight", status: "schema-not-ready",
+        target: "isolated-test-database", d1Tables: d1Names.length, tursoTables: tursoNames.length,
+        missingInTurso, extraInTurso,
+        note: "No application records were read or changed. Resolve schema differences before any migration planning."
+      }, 409);
     }
 
     stage = "count-application-rows";
@@ -75,20 +111,23 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: Pr
     const tursoTotal = rows.reduce((sum, row) => sum + row.turso, 0);
     const mismatches = rows.filter(row => row.difference !== 0);
     return json({
-      ok: true, service: "turso-data-preflight", status: mismatches.length ? "row-counts-differ" : "row-counts-match",
+      ok: true, service: "turso-data-preflight",
+      status: mismatches.length ? "row-counts-differ" : "row-counts-match",
+      target: "isolated-test-database",
       readOnly: true, checkedAt: new Date().toISOString(), tablesChecked: rows.length,
       totals: { d1: d1Total, turso: tursoTotal, difference: d1Total - tursoTotal },
       mismatchedTables: mismatches.length, tables: rows,
-      note: "Counts only. No application row contents were read, created, updated, or deleted. D1 remains the active application database. Counts are a point-in-time baseline; writes during the check can affect comparisons."
+      note: "Counts only against the isolated test database. No application row contents were read, created, updated, or deleted. D1 remains the active application database. Counts are a point-in-time baseline; writes during the check can affect comparisons."
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const safeMessage = message.replace(/(libsql:\/\/[^\s]+|https?:\/\/[^\s]+|Bearer\s+\S+)/gi, "[redacted]").slice(0, 240);
-    console.error("MaseNet Turso data preflight failed", { stage, name: error instanceof Error ? error.name : "UnknownError", message: safeMessage });
+    console.error("MaseNet isolated-test Turso data preflight failed", { stage, name: error instanceof Error ? error.name : "UnknownError", message: safeMessage });
     return json({
-      ok: false, service: "turso-data-preflight", status: "preflight-failed", failedStage: stage,
+      ok: false, service: "turso-data-preflight", status: "preflight-failed",
+      target: "isolated-test-database", failedStage: stage,
       error: { name: error instanceof Error ? error.name : "UnknownError", message: safeMessage },
-      note: "This was a read-only diagnostic. No migration was started and no application records were changed."
+      note: "This was a read-only diagnostic against the isolated test target. No migration was started and no application records were changed."
     }, 503);
   } finally { client.close(); }
 };
