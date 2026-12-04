@@ -132,6 +132,7 @@ export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
  if(received.length!==expected.length)return json({ok:false},401);
  let mismatch=0;for(let i=0;i<expected.length;i++)mismatch|=expected.charCodeAt(i)^received.charCodeAt(i);if(mismatch!==0)return json({ok:false},401);
  let update:TgUpdate;try{update=await request.json() as TgUpdate}catch{return json({ok:false},400)}
+ try{await env.MEDIA_VAULT?.put("diagnostic:update:last",JSON.stringify({at:Date.now(),kind:update.callback_query?"callback":update.channel_post?"channel_post":update.message?"message":"other",chatId:update.message?.chat?.id||update.callback_query?.message?.chat?.id||update.channel_post?.chat?.id||null}),{expirationTtl:86400})}catch(error){console.error("Webhook update diagnostic write failed",error)}
  if(update.channel_post){if(update.channel_post.chat?.id&&String(update.channel_post.text||"").trim().split(/\s+/)[0]?.split("@")[0]==="/vaultid"){try{await telegram(token,"sendMessage",{chat_id:update.channel_post.chat.id,text:"MaseNet Media Vault channel ID: "+update.channel_post.chat.id+"\nRemove this setup post after copying the ID."});return json({ok:true,vaultIdReported:true})}catch{return json({ok:false},502)}}try{return json({ok:true,channelPost:true,indexed:await indexVaultPost(env,update.channel_post)})}catch{return json({ok:false,error:"Vault index write failed."},500)}}
  if(update.callback_query){
   const callback=update.callback_query;
@@ -152,6 +153,7 @@ export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
    return json({ok:true,callback:true,recovered:true})
   }
  }
+ try{
  const message=update.message;const chatId=message?.chat?.id;const text=String(message?.text||"").trim();if(!chatId||!text)return json({ok:true,ignored:true});
  const webapp=(env.TELEGRAM_WEBAPP_URL||"https://masetv-cloudflare-migration.pages.dev").trim();
  const baseKeyboard={inline_keyboard:[row({text:"🔎 Search dramas & movies",callback_data:"home:search"}),row({text:"📚 Browse all titles",callback_data:"browse:0"}),row({text:"Open MaseNet",web_app:{url:webapp}})]};
@@ -165,6 +167,7 @@ export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
  const titleMatches=await searchTitles(env,text);if(titleMatches.length&&titleMatches[0].score>=0.48){await showTitles(env,token,chatId,text);return json({ok:true,titleSearch:true})}
  try{const reply=await statelessReply(env,text,"You are MaseNet Assistant. Help with MaseNet navigation, external media links, playback troubleshooting and general questions. Be concise. If asked to find a vault episode, tell the user to type the title directly or tap Search; do not require a command. Never invent links or claim to search sources.");await telegram(token,"sendMessage",{chat_id:chatId,text:reply.slice(0,3900),reply_markup:baseKeyboard,disable_web_page_preview:true});return json({ok:true,stored:false,history:false})}
  catch{await sendMenu(token,chatId,"I couldn't reach the assistant right now. You can still search the Media Vault by title below.",baseKeyboard);return json({ok:true})}
+ }catch(error){const detail=error instanceof Error?error.message:String(error);const recoveryChatId=update.message?.chat?.id;console.error("MaseNet Telegram message handler failed",detail);try{await env.MEDIA_VAULT?.put("diagnostic:message:last",JSON.stringify({at:Date.now(),kind:/^\\/(start|help)/i.test(String(update.message?.text||""))?"start":"text",error:detail.slice(0,300)}),{expirationTtl:86400})}catch(writeError){console.error("Message diagnostic write failed",writeError)}if(recoveryChatId){try{await sendMenu(token,recoveryChatId,"I couldn't process that message just now. Please try again.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"}),row({text:"Search titles",callback_data:"home:search"})]})}catch(sendError){console.error("Message recovery send failed",sendError)}}return json({ok:true,recovered:true})}
 };
 export const onRequestGet:PagesFunction<Env>=async({env})=>{
  const token=env.TELEGRAM_BOT_TOKEN,secret=env.TELEGRAM_WEBHOOK_SECRET;
