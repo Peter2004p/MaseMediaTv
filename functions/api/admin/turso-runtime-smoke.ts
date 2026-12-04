@@ -9,6 +9,26 @@ type SmokeEnv = Env & {
 const confirmationPhrase = "RUN_ISOLATED_TURSO_SMOKE_TEST";
 const testTable = "_masenet_runtime_smoke_test";
 
+const guardedOwnerGate = async (request: Request, env: SmokeEnv) => {
+  try {
+    return await requireOwner(request, env);
+  } catch (error) {
+    console.error(
+      "MaseNet isolated Turso smoke-test owner authorization failed:",
+      error instanceof Error ? error.message : String(error)
+    );
+    return {
+      admin: null,
+      response: json({
+        ok: false,
+        service: "turso-runtime-smoke",
+        status: "owner-auth-check-failed",
+        note: "Owner authorization could not be completed. No test database was contacted."
+      }, 503)
+    };
+  }
+};
+
 export const onRequestPost = async ({
   request,
   env
@@ -16,7 +36,7 @@ export const onRequestPost = async ({
   request: Request;
   env: SmokeEnv;
 }) => {
-  const gate = await requireOwner(request, env);
+  const gate = await guardedOwnerGate(request, env);
   if (gate.response) return gate.response;
 
   const origin = request.headers.get("Origin");
@@ -68,25 +88,28 @@ export const onRequestPost = async ({
       status: "test-target-url-invalid"
     }, 503);
   }
-  if (!hostname.includes("masenet-test")) {
+  if (!hostname.startsWith("masenet-test") || !hostname.endsWith(".turso.io")) {
     return json({
       ok: false,
       service: "turso-runtime-smoke",
       status: "test-target-host-rejected",
-      note: "The isolated test database host check failed. No database connection was opened."
+      note: "The configured URL is not a masenet-test Turso host. No test database connection was opened."
     }, 403);
   }
 
   let client: Awaited<ReturnType<typeof import("@libsql/client/web").createClient>> | null = null;
   let tableCreated = false;
+  let cleanupSucceeded = true;
   const checks: Record<string, boolean> = {};
+  let status = "test-failed";
+  let responseStatus = 503;
+  let note = "The test did not complete. Review the isolated test database before retrying.";
 
   try {
     const { createClient } = await import("@libsql/client/web");
     client = createClient({ url, authToken });
 
-    // Never adopt or clear a pre-existing object with this reserved test name.
-        const existing = await client.execute({
+    const existing = await client.execute({
       sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
       args: [testTable]
     });
@@ -104,7 +127,6 @@ export const onRequestPost = async ({
     );
     tableCreated = true;
 
-    // A failed two-statement write batch must roll back its first insert.
     let batchRejected = false;
     try {
       await client.batch([
@@ -114,17 +136,15 @@ export const onRequestPost = async ({
     } catch {
       batchRejected = true;
     }
-    const afterRollback = await client.execute(
-      `SELECT COUNT(*) AS count FROM ${testTable}`
-    );
+    const afterRollback = await client.execute(`SELECT COUNT(*) AS count FROM ${testTable}`);
     checks.transactionRollback = batchRejected && Number(afterRollback.rows[0]?.count) === 0;
 
     await client.execute({
       sql: `INSERT INTO ${testTable}(id,label) VALUES (?,?)`,
       args: [10, "before-update"]
     });
-        const inserted = await client.execute({
-      sql: "SELECT label FROM " + testTable + " WHERE id = ?",
+    const inserted = await client.execute({
+      sql: `SELECT label FROM ${testTable} WHERE id = ?`,
       args: [10]
     });
     checks.insertAndRead = inserted.rows[0]?.label === "before-update";
@@ -133,8 +153,8 @@ export const onRequestPost = async ({
       sql: `UPDATE ${testTable} SET label = ? WHERE id = ?`,
       args: ["after-update", 10]
     });
-        const updated = await client.execute({
-      sql: "SELECT label FROM " + testTable + " WHERE id = ?",
+    const updated = await client.execute({
+      sql: `SELECT label FROM ${testTable} WHERE id = ?`,
       args: [10]
     });
     checks.update = updated.rows[0]?.label === "after-update";
@@ -143,39 +163,60 @@ export const onRequestPost = async ({
       sql: `DELETE FROM ${testTable} WHERE id = ?`,
       args: [10]
     });
-    const afterDelete = await client.execute(
-      `SELECT COUNT(*) AS count FROM ${testTable}`
-    );
+    const afterDelete = await client.execute(`SELECT COUNT(*) AS count FROM ${testTable}`);
     checks.delete = Number(afterDelete.rows[0]?.count) === 0;
 
-    const ok = Object.values(checks).length === 4 && Object.values(checks).every(Boolean);
-    return json({
-      ok,
-      service: "turso-runtime-smoke",
-      status: ok ? "all-checks-passed" : "checks-failed",
-      target: "isolated-test-database",
-      checks,
-      applicationRecordsCopied: false,
-      productionDatabaseChanged: false,
-      note: "Only temporary test rows were used. The temporary table is removed in the request cleanup step."
-    }, ok ? 200 : 503);
-  } catch {
-    console.error("MaseNet isolated Turso runtime smoke test failed.");
-    return json({
-      ok: false,
-      service: "turso-runtime-smoke",
-      status: "test-failed",
-      checks,
-      note: "The test did not complete. Check the isolated test database before retrying."
-    }, 503);
+    const operationsPassed = Object.values(checks).length === 4 &&
+      Object.values(checks).every(Boolean);
+    status = operationsPassed ? "operations-passed" : "checks-failed";
+    note = operationsPassed
+      ? "Read, write, update, delete and rollback checks completed against the isolated test database."
+      : "One or more database operation checks failed.";
+  } catch (error) {
+    console.error(
+      "MaseNet isolated Turso runtime smoke test failed:",
+      error instanceof Error ? error.message : String(error)
+    );
   } finally {
     if (client && tableCreated) {
       try {
         await client.execute(`DROP TABLE IF EXISTS ${testTable}`);
-      } catch {
-        console.error("MaseNet isolated Turso smoke-test cleanup failed.");
+        const remaining = await client.execute({
+          sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+          args: [testTable]
+        });
+        cleanupSucceeded = remaining.rows.length === 0;
+        checks.cleanup = cleanupSucceeded;
+      } catch (error) {
+        cleanupSucceeded = false;
+        checks.cleanup = false;
+        console.error(
+          "MaseNet isolated Turso smoke-test cleanup failed:",
+          error instanceof Error ? error.message : String(error)
+        );
       }
     }
     client?.close();
   }
+
+  const ok = status === "operations-passed" && cleanupSucceeded;
+  if (!cleanupSucceeded) {
+    status = "cleanup-failed";
+    note = "The temporary test table could not be confirmed removed. Inspect the isolated test database before retrying.";
+  } else if (ok) {
+    status = "all-checks-passed";
+    responseStatus = 200;
+  }
+
+  return json({
+    ok,
+    service: "turso-runtime-smoke",
+    status,
+    target: "isolated-test-database",
+    checks,
+    temporaryTableRemoved: cleanupSucceeded,
+    applicationRecordsCopied: false,
+    productionDatabaseChanged: false,
+    note
+  }, responseStatus);
 };
