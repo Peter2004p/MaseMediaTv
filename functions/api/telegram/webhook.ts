@@ -173,7 +173,7 @@ async function handleCallback(env:Env,token:string,callback:TgCallback){
  if(data.startsWith("catalog:")){const [,id,p,type,value]=data.split(":");await showCatalog(env,token,chatId,id,Math.max(0,Number(p)||0),type||"",value||"");return}
  if(data.startsWith("filtermenu:")){const [,id,type,p]=data.split(":");await showFilterMenu(env,token,chatId,id,type,Math.max(0,Number(p)||0));return}
  if(data.startsWith("filter:")){const [,id,type,value,p]=data.split(":");await showCatalog(env,token,chatId,id,0,type,value);return}
- if(data.startsWith("filedetail:")){await showFileDetails(env,token,chatId,Number(data.slice(10)));return}
+ if(data.startsWith("filedetail:")){const messageId=Number(data.slice("filedetail:".length));if(!Number.isSafeInteger(messageId)||messageId<=0){await sendMenu(token,chatId,"That file selection is invalid. Please choose the file again.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}await showFileDetails(env,token,chatId,messageId);return}
  if(data.startsWith("file:")){const messageId=Number(data.slice(5));const item=await env.MEDIA_VAULT?.get("item:"+messageId,"json") as VaultItem|null;if(!item){await sendMenu(token,chatId,"That file is no longer indexed.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}await telegram(token,"forwardMessage",{chat_id:chatId,from_chat_id:item.chatId,message_id:item.messageId});return}
 }
 export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
