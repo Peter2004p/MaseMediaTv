@@ -113,7 +113,7 @@ async function showTitles(env:Env,token:string,chatId:number,query:string,matche
  const results=matches??await searchTitles(env,query);
  if(!results.length){await sendMenu(token,chatId,"I couldn't find a close title match yet. Check the spelling or browse the catalogue.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"})]});return}
  const buttons=await Promise.all(results.map(async m=>{
-  const encoded="v"+btoa(m.title).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,"");
+  const encoded="v"+btoa(m.title).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
   if(("series:"+encoded).length<=64)return [{text:displayTitle(m.title).slice(0,60),callback_data:"series:"+encoded}];
   const id=titleToken(m.title);await env.MEDIA_VAULT!.put("series-token:"+id,m.title);
   return [{text:displayTitle(m.title).slice(0,60),callback_data:"series:"+id}];
