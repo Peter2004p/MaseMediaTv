@@ -80,34 +80,30 @@ async function indexVaultPost(env:Env,message:TgMessage){
 }
 function distance(a:string,b:string){const prev=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){let diagonal=prev[0];prev[0]=i;for(let j=1;j<=b.length;j++){const old=prev[j];prev[j]=Math.min(prev[j]+1,prev[j-1]+1,diagonal+(a[i-1]===b[j-1]?0:1));diagonal=old}}return prev[b.length]}
 function similarity(a:string,b:string){if(a===b)return 1;if(a.includes(b)||b.includes(a))return Math.min(a.length,b.length)/Math.max(a.length,b.length)+0.18;const max=Math.max(a.length,b.length);return max?1-distance(a,b)/max:0}
-async function ensureCanonicalTitleIndex(env:Env){
- const vault=env.MEDIA_VAULT;if(!vault||await vault.get("meta:canonical-title-index-v1"))return;
+async function listTitleKeys(env:Env){
+ const vault=env.MEDIA_VAULT;if(!vault)return [];
+ // Normalize legacy catalogue keys at read time. Avoid a one-shot migration that
+ // rewrites every item during a user's Telegram request and can time out.
  const result=await vault.list({prefix:"title:",limit:1000});
- const grouped=new Map<string,number[]>();const legacyKeys=result.keys.map(x=>x.name);
- for(const key of legacyKeys){
-  const ids=await vault.get(key,"json") as number[]|null;if(!Array.isArray(ids))continue;
-  for(const id of ids){
-   const item=await vault.get("item:"+id,"json") as VaultItem|null;if(!item)continue;
-   const canonical=canonicalSeriesTitle(item.title);if(!canonical)continue;
-   if(item.title!==canonical){item.title=canonical;await vault.put("item:"+id,JSON.stringify(item))}
-   const list=grouped.get(canonical)||[];if(!list.includes(id))list.push(id);grouped.set(canonical,list);
-  }
- }
- for(const [title,ids] of grouped){await vault.put("title:"+title,JSON.stringify(ids.slice(-250)));await vault.put("series-token:"+titleToken(title),title)}
- for(const key of legacyKeys){const title=key.slice(6);if(!grouped.has(title))await vault.delete(key)}
- await vault.put("meta:canonical-title-index-v1","1");
+ return [...new Set(result.keys.map(x=>canonicalSeriesTitle(x.name.slice(6))).filter(Boolean))].sort();
 }
-async function listTitleKeys(env:Env){const vault=env.MEDIA_VAULT;if(!vault)return [];await ensureCanonicalTitleIndex(env);const result=await vault.list({prefix:"title:",limit:1000});return result.keys.map(x=>x.name.slice(6)).filter(Boolean).sort()}
 async function searchTitles(env:Env,query:string){
  const q=normalizeTitle(query.replace(/\b(?:episode|ep|e)\s*[-:#]?\s*0*\d{1,4}\b/i,""));if(q.length<2)return [];
  const titles=await listTitleKeys(env);
  return titles.map(title=>({title,score:similarity(q,title)})).filter(x=>x.score>=0.48||x.title.split(" ").some(w=>w.startsWith(q))).sort((a,b)=>b.score-a.score||a.title.localeCompare(b.title)).slice(0,8);
 }
 async function getItems(env:Env,title:string){
- const ids=await env.MEDIA_VAULT?.get("title:"+title,"json") as number[]|null;
- if(!Array.isArray(ids))return [];
- const items=await Promise.all(ids.slice(-250).map(id=>env.MEDIA_VAULT!.get("item:"+id,"json") as Promise<VaultItem|null>));
- return items.filter((x):x is VaultItem=>!!x).sort((a,b)=>(a.episode??99999)-(b.episode??99999)||b.createdAt-a.createdAt);
+ const vault=env.MEDIA_VAULT;if(!vault)return [];
+ const keys=await vault.list({prefix:"title:",limit:1000});
+ const idSet=new Set<number>();
+ for(const key of keys.keys){
+  if(canonicalSeriesTitle(key.name.slice(6))!==title)continue;
+  const ids=await vault.get(key.name,"json") as number[]|null;
+  if(Array.isArray(ids))for(const id of ids)if(Number.isInteger(id))idSet.add(id);
+ }
+ const ids=[...idSet].slice(-500);
+ const items=await Promise.all(ids.map(id=>vault.get("item:"+id,"json") as Promise<VaultItem|null>));
+ return items.filter((x):x is VaultItem=>!!x).map(item=>({...item,title})).sort((a,b)=>(a.episode??99999)-(b.episode??99999)||b.createdAt-a.createdAt);
 }
 const row=(...buttons:Array<Record<string,unknown>>)=>buttons;
 async function sendMenu(token:string,chatId:number,text:string,keyboard:unknown){await telegram(token,"sendMessage",{chat_id:chatId,text,reply_markup:keyboard,disable_web_page_preview:true})}
