@@ -1,13 +1,12 @@
 import { withRouteDatabase } from "./_shared/turso-runtime.ts";
 
 interface Env {
-  DB: D1Database;
+  DB?: D1Database;
   // Set this Pages environment variable to "on" only during the final,
   // coordinated data-copy window. It is OFF when unset.
   MASENET_MAINTENANCE_MODE?: string;
   TURSO_URL?: string;
   TURSO_AUTH_TOKEN?: string;
-  TURSO_RUNTIME_ENABLED?: string;
 }
 
 const json = (data: unknown, status = 200) =>
@@ -136,7 +135,7 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, next }) => {
   // remain available for validation. Remove this hostname override to reopen.
   const maintenanceMode = ["1", "true", "on"].includes(
     (env.MASENET_MAINTENANCE_MODE || "").trim().toLowerCase()
-  ) || url.hostname === "masetv-cloudflare-migration.pages.dev";
+  );
   // Google OAuth start/callback validate state, identity, and admin role in
   // their own handler. A stale Telegram user cookie must not prevent an admin
   // from starting or completing sign-in when the Telegram review lookup fails.
