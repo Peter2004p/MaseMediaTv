@@ -76,7 +76,7 @@ async function indexVaultPost(env:Env,message:TgMessage){
  const key="title:"+item.title;const existing=await vault.get(key,"json") as number[]|null;
  const ids=Array.isArray(existing)?existing.filter(x=>Number.isInteger(x)):[];
  if(!ids.includes(item.messageId))ids.push(item.messageId);
- await vault.put(key,JSON.stringify(ids.slice(-250)));
+ await vault.put(key,JSON.stringify(ids));
  await vault.put("series-token:"+titleToken(item.title),item.title);
  return true;
 }
@@ -84,10 +84,13 @@ function distance(a:string,b:string){const prev=Array.from({length:b.length+1},(
 function similarity(a:string,b:string){if(a===b)return 1;if(a.includes(b)||b.includes(a))return Math.min(a.length,b.length)/Math.max(a.length,b.length)+0.18;const max=Math.max(a.length,b.length);return max?1-distance(a,b)/max:0}
 async function listTitleKeys(env:Env){
  const vault=env.MEDIA_VAULT;if(!vault)return [];
- // Normalize legacy catalogue keys at read time. Avoid a one-shot migration that
- // rewrites every item during a user's Telegram request and can time out.
- const result=await vault.list({prefix:"title:",limit:1000});
- return [...new Set(result.keys.map(x=>canonicalSeriesTitle(x.name.slice(6))).filter(Boolean))].sort();
+ const names:string[]=[];let cursor:string|undefined;
+ do{
+  const result=await vault.list({prefix:"title:",limit:1000,...(cursor?{cursor}:{})});
+  names.push(...result.keys.map(x=>x.name));
+  cursor=result.list_complete?undefined:result.cursor;
+ }while(cursor);
+ return [...new Set(names.map(name=>canonicalSeriesTitle(name.slice(6))).filter(Boolean))].sort();
 }
 async function searchTitles(env:Env,query:string){
  const q=normalizeTitle(query.replace(/\b(?:episode|ep|e)\s*[-:#]?\s*0*\d{1,4}\b/i,""));if(q.length<2)return [];
@@ -96,16 +99,23 @@ async function searchTitles(env:Env,query:string){
 }
 async function getItems(env:Env,title:string){
  const vault=env.MEDIA_VAULT;if(!vault)return [];
- const keys=await vault.list({prefix:"title:",limit:1000});
+ const keys:string[]=[];let cursor:string|undefined;
+ do{
+  const result=await vault.list({prefix:"title:",limit:1000,...(cursor?{cursor}:{})});
+  keys.push(...result.keys.filter(key=>canonicalSeriesTitle(key.name.slice(6))===title).map(key=>key.name));
+  cursor=result.list_complete?undefined:result.cursor;
+ }while(cursor);
  const idSet=new Set<number>();
- for(const key of keys.keys){
-  if(canonicalSeriesTitle(key.name.slice(6))!==title)continue;
-  const ids=await vault.get(key.name,"json") as number[]|null;
+ for(const key of keys){
+  const ids=await vault.get(key,"json") as number[]|null;
   if(Array.isArray(ids))for(const id of ids)if(Number.isInteger(id))idSet.add(id);
  }
- const ids=[...idSet].slice(-500);
- const items=await Promise.all(ids.map(id=>vault.get("item:"+id,"json") as Promise<VaultItem|null>));
- return items.filter((x):x is VaultItem=>!!x).map(item=>({...item,title})).sort((a,b)=>(a.episode??99999)-(b.episode??99999)||b.createdAt-a.createdAt);
+ const ids=[...idSet];const items:VaultItem[]=[];
+ for(let offset=0;offset<ids.length;offset+=50){
+  const batch=await Promise.all(ids.slice(offset,offset+50).map(id=>vault.get("item:"+id,"json") as Promise<VaultItem|null>));
+  items.push(...batch.filter((x):x is VaultItem=>!!x));
+ }
+ return items.map(item=>({...item,title})).sort((a,b)=>(a.episode??99999)-(b.episode??99999)||b.createdAt-a.createdAt);
 }
 const row=(...buttons:Array<Record<string,unknown>>)=>buttons;
 async function sendMenu(token:string,chatId:number,text:string,keyboard:unknown){await telegram(token,"sendMessage",{chat_id:chatId,text,reply_markup:keyboard,disable_web_page_preview:true})}
@@ -157,12 +167,15 @@ async function showFilterMenu(env:Env,token:string,chatId:number,id:string,type:
  const values=[...new Set(items.map(x=>type==="quality"?(x.quality||"unknown"):type==="language"?(languageValue(x)||"unknown"):String(seasonNumber(x)??"unknown")))].sort();
  const selected=values.slice(page*12,(page+1)*12);
  const buttons=selected.map(value=>row({text:value==="unknown"?"Unknown":value,callback_data:"filter:"+id+":"+type+":"+value+":"+page}));
- await sendMenu(token,chatId,"Choose a "+type+" filter for "+displayTitle(title)+":",{inline_keyboard:[...buttons,row({text:"Clear filter",callback_data:"catalog:"+id+":0"}),row({text:"Back to results",callback_data:"catalog:"+id+":0"})]});
+ const nav=[] as Array<Record<string,unknown>>;
+ if(page>0)nav.push({text:"‹ Previous",callback_data:"filtermenu:"+id+":"+type+":"+(page-1)});
+ if((page+1)*12<values.length)nav.push({text:"Next ›",callback_data:"filtermenu:"+id+":"+type+":"+(page+1)});
+ await sendMenu(token,chatId,"Choose a "+type+" filter for "+displayTitle(title)+":",{inline_keyboard:[...buttons,...(nav.length?[nav]:[]),row({text:"Clear filter",callback_data:"catalog:"+id+":0"}),row({text:"Back to results",callback_data:"catalog:"+id+":0"})]});
 }
 async function showFileDetails(env:Env,token:string,chatId:number,messageId:number){
  const item=await env.MEDIA_VAULT?.get("item:"+messageId,"json") as VaultItem|null;
  if(!item){await sendMenu(token,chatId,"That file is no longer indexed.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}
- const details=["🎬 "+displayTitle(item.title),episodeLabel(item),seasonLabel(item),"Quality: "+(item.quality||"Unknown"),"Language: "+(item.language||"Unknown"),"File size: "+formatBytes(item.sizeBytes),"File: "+cleanFileName(item)];
+ const details=["🎬 "+displayTitle(item.title),episodeLabel(item),seasonLabel(item),"Quality: "+(item.quality||"Unknown"),"Language: "+(languageValue(item)||"Unknown"),"File size: "+formatBytes(item.sizeBytes),"File: "+cleanFileName(item)];
  await sendMenu(token,chatId,details.join("\n")+"\n\nChoose how to receive the original Media Vault post.",{inline_keyboard:[row({text:"Get original file",callback_data:"file:"+messageId}),row({text:"Back to results",callback_data:"series:"+titleToken(item.title)})]});
 }
 async function handleCallback(env:Env,token:string,callback:TgCallback){
