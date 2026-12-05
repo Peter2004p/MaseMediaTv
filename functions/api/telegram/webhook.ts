@@ -113,7 +113,14 @@ async function listTitleKeys(env:Env){
  return [...new Set(names.map(name=>canonicalSeriesTitle(name.slice(6))).filter(Boolean))].sort();
 }
 async function searchTitles(env:Env,query:string){
- const q=normalizeTitle(query.replace(/\b(?:episode|ep|e)\s*[-:#]?\s*0*\d{1,4}\b/i,""));if(q.length<2)return [];
+ const normalized=normalizeTitle(query.replace(/\b(?:episode|ep|e)\s*[-:#]?\s*0*\d{1,4}\b/i,""));
+ // Users often search by the franchise name, while the vault files are titled with the series name.
+ const aliases:Record<string,string>={
+  "the lord of the rings":"the rings of power",
+  "lord of the rings":"the rings of power",
+  "lord rings":"the rings of power"
+ };
+ const q=aliases[normalized]||normalized;if(q.length<2)return [];
  const titles=await listTitleKeys(env);
  return titles.map(title=>({title,score:titleMatchScore(q,title)})).filter(x=>x.score>=0.58).sort((a,b)=>b.score-a.score||a.title.localeCompare(b.title)).slice(0,8);
 }
