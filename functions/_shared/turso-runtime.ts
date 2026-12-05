@@ -2,36 +2,34 @@ import { createClient } from "@libsql/client/web";
 import { TursoD1Adapter } from "./turso-d1-adapter.ts";
 
 export type TursoRuntimeEnv = {
-  DB: D1Database;
+  // Optional during the transition: application routes receive a Turso-backed
+  // D1-compatible facade from withRouteDatabase(), never a Cloudflare D1 binding.
+  DB?: D1Database;
   TURSO_URL?: string;
   TURSO_AUTH_TOKEN?: string;
-  TURSO_RUNTIME_ENABLED?: string;
 };
 
 export type RouteDatabase = {
   db: D1Database;
-  source: "d1" | "turso";
+  source: "turso";
   close: () => void;
 };
 
 /**
- * Selects a database for one request. D1 remains the default; the populated
- * production Turso database is used only when its dedicated application
- * runtime flag is exactly "true". Test-schema credentials and schema-only
- * switches are intentionally not part of this runtime selector.
- * The caller must invoke close() in finally, or use withRouteDatabase().
+ * MaseNet uses Turso as its only application database.
+ * There is deliberately no D1 fallback: missing credentials fail closed
+ * rather than silently sending reads or writes to a different database.
  */
 export function createRouteDatabase(
   env: TursoRuntimeEnv,
   clientFactory: typeof createClient = createClient
 ): RouteDatabase {
-  if (env.TURSO_RUNTIME_ENABLED !== "true") {
-    return { db: env.DB, source: "d1", close: () => undefined };
+  const url = env.TURSO_URL?.trim() || "";
+  const authToken = env.TURSO_AUTH_TOKEN?.trim() || "";
+  if (!url || !authToken) {
+    throw new Error("MaseNet database is not configured. Add TURSO_URL and TURSO_AUTH_TOKEN to the production Pages environment.");
   }
-  const adapter = TursoD1Adapter.connect({
-    url: env.TURSO_URL || "",
-    authToken: env.TURSO_AUTH_TOKEN || ""
-  }, clientFactory);
+  const adapter = TursoD1Adapter.connect({ url, authToken }, clientFactory);
   return {
     db: adapter as unknown as D1Database,
     source: "turso",
@@ -39,10 +37,7 @@ export function createRouteDatabase(
   };
 }
 
-/**
- * Runs one route operation with a request-scoped database and guarantees
- * cleanup on both success and failure. Use this for all newly migrated routes.
- */
+/** Request-scoped Turso client with guaranteed cleanup. */
 export async function withRouteDatabase<T>(
   env: TursoRuntimeEnv,
   operation: (database: RouteDatabase) => Promise<T>,
