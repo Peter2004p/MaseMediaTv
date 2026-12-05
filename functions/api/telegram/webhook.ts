@@ -24,6 +24,16 @@ function externalHttpsUrl(value:string):string|null{
  try{const url=new URL(value);if(url.protocol!=="https:"||url.username||url.password||url.hostname==="localhost"||url.hostname.endsWith(".localhost")||url.hostname.endsWith(".local"))return null;if(!url.hostname.includes(".")||/^\d+(\.\d+){3}$/.test(url.hostname)||url.hostname.startsWith("[")||url.hostname==="0.0.0.0")return null;return url.toString().slice(0,2000)}catch{return null}
 }
 function normalizeTitle(value:string){return value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim().replace(/\s+/g," ")}
+function canonicalSeriesTitle(value:string){
+ let title=normalizeTitle(value);
+ title=title.replace(/^(?:(?:klandd|dramasubho|adrama)\s+)+/,"");
+ const providers=["wetv","iqiyi","iq","netflix","nf","viu","viki","youku","mango tv","mango","tencent","disney plus","disney","prime video","amazon prime","ds"];
+ let previous="";
+ while(title!==previous){previous=title;for(const provider of providers){if(title.endsWith(" "+provider))title=title.slice(0,-provider.length-1).trim();}}
+ title=title.replace(/\s+(?:19|20)\d{2}$/,"").trim();
+ return title;
+}
+function displayTitle(value:string){return value.split(" ").map(word=>word?word[0].toUpperCase()+word.slice(1):word).join(" ")}
 function titleToken(title:string){let h=2166136261;for(let i=0;i<title.length;i++){h^=title.charCodeAt(i);h=Math.imul(h,16777619)}return (h>>>0).toString(36)}
 function episodeNumber(value:string){const seasonEpisode=value.match(/\bS\d{1,2}\s*E\s*0*(\d{1,4})\b/i);if(seasonEpisode)return Number(seasonEpisode[1]);const m=value.match(/\b(?:episode|ep|e)\s*[-:#]?\s*0*(\d{1,4})\b/i);return m?Number(m[1]):null}
 function qualityLabel(value:string):string|null{
@@ -50,7 +60,7 @@ function parseVaultPost(message:TgMessage):VaultItem|null{
   .replace(/\b(?:480p|720p|1080p|2160p)\b/ig," ")
   .replace(/\b(?:x264|x265|h264|h265|hevc|av1|web[- ]?dl|webrip|bluray|brrip|hdr|10bit)\b/ig," ")
   .replace(/[|—–:]+$/,"").trim();
- const title=normalizeTitle(cleaned);
+ const title=canonicalSeriesTitle(cleaned);
  if(title.length<2)return null;
  const mediaType=message.video?"video":message.document?"document":message.audio?"audio":message.animation?"animation":message.photo?"photo":"text";
  if(mediaType==="text")return null;
@@ -70,7 +80,24 @@ async function indexVaultPost(env:Env,message:TgMessage){
 }
 function distance(a:string,b:string){const prev=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){let diagonal=prev[0];prev[0]=i;for(let j=1;j<=b.length;j++){const old=prev[j];prev[j]=Math.min(prev[j]+1,prev[j-1]+1,diagonal+(a[i-1]===b[j-1]?0:1));diagonal=old}}return prev[b.length]}
 function similarity(a:string,b:string){if(a===b)return 1;if(a.includes(b)||b.includes(a))return Math.min(a.length,b.length)/Math.max(a.length,b.length)+0.18;const max=Math.max(a.length,b.length);return max?1-distance(a,b)/max:0}
-async function listTitleKeys(env:Env){const vault=env.MEDIA_VAULT;if(!vault)return [];const result=await vault.list({prefix:"title:",limit:1000});return result.keys.map(x=>x.name.slice(6)).filter(Boolean).sort()}
+async function ensureCanonicalTitleIndex(env:Env){
+ const vault=env.MEDIA_VAULT;if(!vault||await vault.get("meta:canonical-title-index-v1"))return;
+ const result=await vault.list({prefix:"title:",limit:1000});
+ const grouped=new Map<string,number[]>();const legacyKeys=result.keys.map(x=>x.name);
+ for(const key of legacyKeys){
+  const ids=await vault.get(key,"json") as number[]|null;if(!Array.isArray(ids))continue;
+  for(const id of ids){
+   const item=await vault.get("item:"+id,"json") as VaultItem|null;if(!item)continue;
+   const canonical=canonicalSeriesTitle(item.title);if(!canonical)continue;
+   if(item.title!==canonical){item.title=canonical;await vault.put("item:"+id,JSON.stringify(item))}
+   const list=grouped.get(canonical)||[];if(!list.includes(id))list.push(id);grouped.set(canonical,list);
+  }
+ }
+ for(const [title,ids] of grouped){await vault.put("title:"+title,JSON.stringify(ids.slice(-250)));await vault.put("series-token:"+titleToken(title),title)}
+ for(const key of legacyKeys){const title=key.slice(6);if(!grouped.has(title))await vault.delete(key)}
+ await vault.put("meta:canonical-title-index-v1","1");
+}
+async function listTitleKeys(env:Env){const vault=env.MEDIA_VAULT;if(!vault)return [];await ensureCanonicalTitleIndex(env);const result=await vault.list({prefix:"title:",limit:1000});return result.keys.map(x=>x.name.slice(6)).filter(Boolean).sort()}
 async function searchTitles(env:Env,query:string){
  const q=normalizeTitle(query.replace(/\b(?:episode|ep|e)\s*[-:#]?\s*0*\d{1,4}\b/i,""));if(q.length<2)return [];
  const titles=await listTitleKeys(env);
@@ -87,13 +114,13 @@ async function sendMenu(token:string,chatId:number,text:string,keyboard:unknown)
 async function showTitles(env:Env,token:string,chatId:number,query:string){
  const matches=await searchTitles(env,query);
  if(!matches.length){await sendMenu(token,chatId,"I couldn't find a close title match yet. Check the spelling or browse the catalogue.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"})]});return}
- const buttons=await Promise.all(matches.map(async m=>{const id=titleToken(m.title);await env.MEDIA_VAULT!.put("series-token:"+id,m.title);return [{text:m.title.slice(0,60),callback_data:"series:"+id}]}));
+ const buttons=await Promise.all(matches.map(async m=>{const id=titleToken(m.title);await env.MEDIA_VAULT!.put("series-token:"+id,m.title);return [{text:displayTitle(m.title).slice(0,60),callback_data:"series:"+id}]}));
  await sendMenu(token,chatId,"🎬 Matching titles for: "+query+"\nChoose a series to see its available episodes.",{inline_keyboard:[...buttons,row({text:"Browse all titles",callback_data:"browse:0"})]});
 }
 async function showBrowse(env:Env,token:string,chatId:number,offset:number){
  const titles=await listTitleKeys(env);const page=titles.slice(offset,offset+12);
  if(!page.length){await sendMenu(token,chatId,"No indexed titles yet. New eligible Media Vault posts appear here after they are indexed.",{inline_keyboard:[row({text:"Search titles",callback_data:"home:search"})]});return}
- const buttons=await Promise.all(page.map(async title=>{const id=titleToken(title);await env.MEDIA_VAULT!.put("series-token:"+id,title);return [{text:title.slice(0,60),callback_data:"series:"+id}]}));
+ const buttons=await Promise.all(page.map(async title=>{const id=titleToken(title);await env.MEDIA_VAULT!.put("series-token:"+id,title);return [{text:displayTitle(title).slice(0,60),callback_data:"series:"+id}]}));
  const nav=[] as Array<Record<string,unknown>>;if(offset>0)nav.push({text:"‹ Previous",callback_data:"browse:"+Math.max(0,offset-12)});if(offset+12<titles.length)nav.push({text:"Next ›",callback_data:"browse:"+(offset+12)});
  await sendMenu(token,chatId,"📚 MaseNet Media Vault\nChoose a title ("+(offset+1)+"–"+Math.min(offset+12,titles.length)+" of "+titles.length+"):",{inline_keyboard:[...buttons,...(nav.length?[nav]:[]),row({text:"Search",callback_data:"home:search"})]});
 }
