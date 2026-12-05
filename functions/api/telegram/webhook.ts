@@ -133,7 +133,7 @@ function episodeLabel(item:VaultItem){return item.episode===null?"Special / Unnu
 function filteredItems(items:VaultItem[],type:string,value:string){if(!type||!value)return items;if(type==="quality")return items.filter(x=>(x.quality||"unknown")===value);if(type==="language")return items.filter(x=>(x.language||"unknown")===value);if(type==="season")return items.filter(x=>String(x.season??"unknown")===value);return items}
 async function resolveSeriesTitle(env:Env,id:string):Promise<string|null>{
  if(id.startsWith("v")){
-  try{return atob(id.slice(1).replace(/-/g,"+").replace(/_/g,"/"))}catch{return null}
+  try{const raw=id.slice(1).replace(/-/g,"+").replace(/_/g,"/");return atob(raw+"=".repeat((4-raw.length%4)%4))}catch{return null}
  }
  return await env.MEDIA_VAULT?.get("series-token:"+id)??null;
 }
