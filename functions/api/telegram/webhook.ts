@@ -273,5 +273,19 @@ export const onRequestGet:PagesFunction<Env>=async({env})=>{
  const token=env.TELEGRAM_BOT_TOKEN,secret=env.TELEGRAM_WEBHOOK_SECRET;
  if(!token||!secret)return json({service:"MaseNet Telegram Media Vault bot",configured:false,webhookRegistered:false,storage:false,history:false},503);
  const webhookUrl="https://masetv-cloudflare-migration.pages.dev/api/telegram/webhook";
- try{const info=await telegram(token,"getWebhookInfo",{}) as {url?:string;allowed_updates?:string[]};if(info.url!==webhookUrl||!info.allowed_updates?.includes("channel_post")||!info.allowed_updates?.includes("message")||!info.allowed_updates?.includes("callback_query")){await telegram(token,"setWebhook",{url:webhookUrl,secret_token:secret,allowed_updates:["message","channel_post","callback_query"],drop_pending_updates:false});return json({service:"MaseNet Telegram Media Vault bot",configured:true,webhookRegistered:true,updated:true,storage:"metadata-only KV",history:false})}return json({service:"MaseNet Telegram Media Vault bot",configured:true,webhookRegistered:true,updated:false,storage:"metadata-only KV",history:false})}catch{return json({service:"MaseNet Telegram Media Vault bot",configured:true,webhookRegistered:false,error:"Telegram webhook could not be verified or configured.",storage:"metadata-only KV",history:false},502)}
+ try{
+  // Identify the exact Telegram bot bound to this deployment without exposing its token.
+  const me=await telegram(token,"getMe",{}) as {id?:number;username?:string};
+  const info=await telegram(token,"getWebhookInfo",{}) as {url?:string;allowed_updates?:string[]};
+  const required=["channel_post","message","callback_query"];
+  const missing=required.some(update=>!info.allowed_updates?.includes(update));
+  const updated=info.url!==webhookUrl||missing;
+  if(updated)await telegram(token,"setWebhook",{url:webhookUrl,secret_token:secret,allowed_updates:required,drop_pending_updates:false});
+  const verified=updated?await telegram(token,"getWebhookInfo",{}) as {url?:string;allowed_updates?:string[]}:info;
+  const webhookRegistered=verified.url===webhookUrl&&required.every(update=>verified.allowed_updates?.includes(update));
+  return json({service:"MaseNet Telegram Media Vault bot",configured:true,botUsername:me.username||null,botId:me.id||null,expectedBot:"MaseTv_Bot",botIdentityMatches:(me.username||"").toLowerCase()==="masetv_bot",webhookRegistered,webhookUrl:verified.url||null,allowedUpdates:verified.allowed_updates||[],updated,storage:"metadata-only KV",history:false},webhookRegistered?200:502);
+ }catch(error){
+  console.error("Telegram bot identity/webhook verification failed",error instanceof Error?error.message:String(error));
+  return json({service:"MaseNet Telegram Media Vault bot",configured:true,webhookRegistered:false,error:"Telegram bot identity or webhook could not be verified.",storage:"metadata-only KV",history:false},502);
+ }
 };
