@@ -4,7 +4,7 @@ import { TursoD1Adapter } from "./turso-d1-adapter.ts";
 export type TursoRuntimeEnv = {
   // Optional during the transition: application routes receive a Turso-backed
   // D1-compatible facade from withRouteDatabase(), never a Cloudflare D1 binding.
-  DB?: D1Database;
+  DB: D1Database;
   TURSO_URL?: string;
   TURSO_AUTH_TOKEN?: string;
 };
