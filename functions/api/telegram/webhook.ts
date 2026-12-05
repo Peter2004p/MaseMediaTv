@@ -260,6 +260,11 @@ export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
   return json({ok:true,recovered:true,searchUnavailable:true});
  }
  if(titleMatches.length&&titleMatches[0].score>=0.48){await showTitles(env,token,chatId,text,titleMatches);return json({ok:true,titleSearch:true})}
+ // Recognized franchise/series searches must never fall through to general AI chat.
+ // An empty catalogue result is safer than inventing a description or suggesting an unrelated title.
+ const normalizedQuery=normalizeTitle(text);
+ const knownVaultTitleQueries=new Set(["the lord of the rings","lord of the rings","lord rings","the rings of power","rings of power"]);
+ if(knownVaultTitleQueries.has(normalizedQuery)){await showTitles(env,token,chatId,text,[]);return json({ok:true,titleSearch:true,found:false})}
  try{const reply=await statelessReply(env,text,"You are MaseNet Assistant. Help with MaseNet navigation, external media links, playback troubleshooting and general questions. Be concise. If asked to find a vault episode, tell the user to type the title directly or tap Search; do not require a command. Never invent links or claim to search sources.");await telegram(token,"sendMessage",{chat_id:chatId,text:reply.slice(0,3900),reply_markup:baseKeyboard,disable_web_page_preview:true});return json({ok:true,stored:false,history:false})}
  catch{await sendMenu(token,chatId,"I couldn't reach the assistant right now. You can still search the Media Vault by title below.",baseKeyboard);return json({ok:true})}
  }catch(error){const detail=error instanceof Error?error.message:String(error);const recoveryChatId=update.message?.chat?.id;console.error("MaseNet Telegram message handler failed",detail);try{await env.MEDIA_VAULT?.put("diagnostic:message:last",JSON.stringify({at:Date.now(),kind:/^\/(start|help)/i.test(String(update.message?.text||""))?"start":"text",error:detail.slice(0,300)}),{expirationTtl:86400})}catch(writeError){console.error("Message diagnostic write failed",writeError)}if(recoveryChatId){try{await sendMenu(token,recoveryChatId,"I couldn't process that message just now. Please try again.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"}),row({text:"Search titles",callback_data:"home:search"})]})}catch(sendError){console.error("Message recovery send failed",sendError)}}return json({ok:true,recovered:true})}
