@@ -1,4 +1,4 @@
-# MaseNet Pages app — Telegram vault stores metadata references only; no media is hosted.
+# MaseNet Pages app — Turso is the only application database.
 name = "masetv-cloudflare-migration"
 pages_build_output_dir = "dist"
 compatibility_date = "2026-10-18"
