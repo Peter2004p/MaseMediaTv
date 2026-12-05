@@ -128,11 +128,11 @@ async function showBrowse(env:Env,token:string,chatId:number,offset:number){
  await sendMenu(token,chatId,"📚 MaseNet Media Vault\nChoose a title ("+(offset+1)+"–"+Math.min(offset+12,titles.length)+" of "+titles.length+"):",{inline_keyboard:[...buttons,...(nav.length?[nav]:[]),row({text:"Search",callback_data:"home:search"})]});
 }
 function formatBytes(bytes:number|null){if(!bytes||bytes<1)return "Size unknown";const units=["B","KB","MB","GB"];let n=bytes,i=0;while(n>=1024&&i<units.length-1){n/=1024;i++}return n.toFixed(i===0?0:1)+" "+units[i]}
-function seasonNumber(item:VaultItem):number|null{if(item.season!=null)return item.season;const match=String(item.fileName||"").match(/\bS(\d{1,2})\s*E\s*\d{1,4}\b/i);return match?Number(match[1]):null}
+function seasonNumber(item:VaultItem):number|null{if(item.season!=null)return item.season;const source=String(item.fileName||"")+" "+String(item.caption||"");const match=source.match(/\bS(\d{1,2})\s*E\s*\d{1,4}\b/i)||source.match(/\bseason\s*(\d{1,2})\b/i);return match?Number(match[1]):null}
 function seasonLabel(item:VaultItem){const season=seasonNumber(item);return season===null?"Season unknown":"Season "+season}
 function episodeLabel(item:VaultItem){return item.episode==null?"Special / Unnumbered":"Episode "+item.episode}
 function cleanFileName(item:VaultItem){const raw=String(item.fileName||"").split(/[\\/]/).pop()||item.mediaType.toUpperCase();return raw.replace(/^@?[a-z0-9_-]+[-_ ](?=S\d{1,2}E\d{1,4})/i,"").replace(/\s+/g," ").trim()}
-function filteredItems(items:VaultItem[],type:string,value:string){if(!type||!value)return items;if(type==="quality")return items.filter(x=>(x.quality||"unknown")===value);if(type==="language")return items.filter(x=>(x.language||"unknown")===value);if(type==="season")return items.filter(x=>String(x.season??"unknown")===value);return items}
+function filteredItems(items:VaultItem[],type:string,value:string){if(!type||!value)return items;if(type==="quality")return items.filter(x=>(x.quality||"unknown")===value);if(type==="language")return items.filter(x=>(x.language||"unknown")===value);if(type==="season")return items.filter(x=>String(seasonNumber(x)??"unknown")===value);return items}
 async function resolveSeriesTitle(env:Env,id:string):Promise<string|null>{
  if(id.startsWith("v")){
   try{const raw=id.slice(1).replace(/-/g,"+").replace(/_/g,"/");return atob(raw+"=".repeat((4-raw.length%4)%4))}catch{return null}
@@ -153,7 +153,7 @@ async function showCatalog(env:Env,token:string,chatId:number,id:string,page:num
 async function showFilterMenu(env:Env,token:string,chatId:number,id:string,type:string,page:number){
  const title=await resolveSeriesTitle(env,id);if(!title)return;
  const items=await getItems(env,title);
- const values=[...new Set(items.map(x=>type==="quality"?(x.quality||"unknown"):type==="language"?(x.language||"unknown"):String(x.season??"unknown")))].sort();
+ const values=[...new Set(items.map(x=>type==="quality"?(x.quality||"unknown"):type==="language"?(x.language||"unknown"):String(seasonNumber(x)??"unknown")))].sort();
  const selected=values.slice(page*12,(page+1)*12);
  const buttons=selected.map(value=>row({text:value==="unknown"?"Unknown":value,callback_data:"filter:"+id+":"+type+":"+value+":"+page}));
  await sendMenu(token,chatId,"Choose a "+type+" filter for "+displayTitle(title)+":",{inline_keyboard:[...buttons,row({text:"Clear filter",callback_data:"catalog:"+id+":0"}),row({text:"Back to results",callback_data:"catalog:"+id+":0"})]});
