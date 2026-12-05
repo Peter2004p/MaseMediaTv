@@ -128,8 +128,10 @@ async function showBrowse(env:Env,token:string,chatId:number,offset:number){
  await sendMenu(token,chatId,"📚 MaseNet Media Vault\nChoose a title ("+(offset+1)+"–"+Math.min(offset+12,titles.length)+" of "+titles.length+"):",{inline_keyboard:[...buttons,...(nav.length?[nav]:[]),row({text:"Search",callback_data:"home:search"})]});
 }
 function formatBytes(bytes:number|null){if(!bytes||bytes<1)return "Size unknown";const units=["B","KB","MB","GB"];let n=bytes,i=0;while(n>=1024&&i<units.length-1){n/=1024;i++}return n.toFixed(i===0?0:1)+" "+units[i]}
-function seasonLabel(item:VaultItem){return item.season===null?"Season unknown":"Season "+item.season}
-function episodeLabel(item:VaultItem){return item.episode===null?"Special / Unnumbered":"Episode "+item.episode}
+function seasonNumber(item:VaultItem):number|null{if(item.season!=null)return item.season;const match=String(item.fileName||"").match(/\bS(\d{1,2})\s*E\s*\d{1,4}\b/i);return match?Number(match[1]):null}
+function seasonLabel(item:VaultItem){const season=seasonNumber(item);return season===null?"Season unknown":"Season "+season}
+function episodeLabel(item:VaultItem){return item.episode==null?"Special / Unnumbered":"Episode "+item.episode}
+function cleanFileName(item:VaultItem){const raw=String(item.fileName||"").split(/[\\/]/).pop()||item.mediaType.toUpperCase();return raw.replace(/^@?[a-z0-9_-]+[-_ ](?=S\d{1,2}E\d{1,4})/i,"").replace(/\s+/g," ").trim()}
 function filteredItems(items:VaultItem[],type:string,value:string){if(!type||!value)return items;if(type==="quality")return items.filter(x=>(x.quality||"unknown")===value);if(type==="language")return items.filter(x=>(x.language||"unknown")===value);if(type==="season")return items.filter(x=>String(x.season??"unknown")===value);return items}
 async function resolveSeriesTitle(env:Env,id:string):Promise<string|null>{
  if(id.startsWith("v")){
@@ -141,7 +143,7 @@ async function showCatalog(env:Env,token:string,chatId:number,id:string,page:num
  const title=await resolveSeriesTitle(env,id);if(!title){await sendMenu(token,chatId,"That title selection has expired. Search for it again.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}
  const all=await getItems(env,title);const items=filteredItems(all,type,value);const size=8;const selected=items.slice(page*size,(page+1)*size);
  if(!selected.length){await sendMenu(token,chatId,"No files match that filter. Choose another filter or clear it.",{inline_keyboard:[row({text:"Clear filters",callback_data:"catalog:"+id+":0"}),row({text:"Back to titles",callback_data:"browse:0"})]});return}
- const label=(x:VaultItem)=>formatBytes(x.sizeBytes)+" • "+(x.season===null?"": "S"+String(x.season).padStart(2,"0"))+(x.episode===null?"Special":"E"+String(x.episode).padStart(2,"0"))+" • "+(x.fileName||x.quality||x.mediaType).slice(0,34);
+ const label=(x:VaultItem)=>[formatBytes(x.sizeBytes),seasonNumber(x)===null?"": "S"+String(seasonNumber(x)).padStart(2,"0"),x.episode==null?"Special":"E"+String(x.episode).padStart(2,"0"),x.quality||"Quality unknown"].filter(Boolean).join(" • ").slice(0,60);
  const buttons=selected.map(item=>row({text:label(item).slice(0,60),callback_data:"filedetail:"+item.messageId}));
  const filters=row({text:"Quality"+(type==="quality"?" ✓":""),callback_data:"filtermenu:"+id+":quality:0"},{text:"Language"+(type==="language"?" ✓":""),callback_data:"filtermenu:"+id+":language:0"},{text:"Season"+(type==="season"?" ✓":""),callback_data:"filtermenu:"+id+":season:0"});
  const nav=[] as Array<Record<string,unknown>>;if(page>0)nav.push({text:"‹ BACK",callback_data:"catalog:"+id+":"+(page-1)+":"+type+":"+value});if((page+1)*size<items.length)nav.push({text:"NEXT ›",callback_data:"catalog:"+id+":"+(page+1)+":"+type+":"+value});
@@ -159,7 +161,7 @@ async function showFilterMenu(env:Env,token:string,chatId:number,id:string,type:
 async function showFileDetails(env:Env,token:string,chatId:number,messageId:number){
  const item=await env.MEDIA_VAULT?.get("item:"+messageId,"json") as VaultItem|null;
  if(!item){await sendMenu(token,chatId,"That file is no longer indexed.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}
- const details=["🎬 "+displayTitle(item.title),episodeLabel(item),seasonLabel(item),"Quality: "+(item.quality||"Unknown"),"Language: "+(item.language||"Unknown"),"File size: "+formatBytes(item.sizeBytes),"File: "+(item.fileName||item.mediaType.toUpperCase())];
+ const details=["🎬 "+displayTitle(item.title),episodeLabel(item),seasonLabel(item),"Quality: "+(item.quality||"Unknown"),"Language: "+(item.language||"Unknown"),"File size: "+formatBytes(item.sizeBytes),"File: "+cleanFileName(item)];
  await sendMenu(token,chatId,details.join("\n")+"\n\nChoose how to receive the original Media Vault post.",{inline_keyboard:[row({text:"Get original file",callback_data:"file:"+messageId}),row({text:"Back to results",callback_data:"series:"+titleToken(item.title)})]});
 }
 async function handleCallback(env:Env,token:string,callback:TgCallback){
