@@ -7,11 +7,11 @@ interface Env extends StatelessAIEnv {
  TELEGRAM_MEDIA_VAULT_CHAT_ID?:string;
  MEDIA_VAULT?:KVNamespace;
 }
-type TgMedia={file_name?:string;mime_type?:string};
+type TgMedia={file_name?:string;mime_type?:string;file_size?:number};
 type TgMessage={message_id?:number;chat?:{id?:number;type?:string};text?:string;caption?:string;video?:TgMedia;document?:TgMedia;audio?:TgMedia;animation?:TgMedia;photo?:unknown};
 type TgCallback={id:string;data?:string;message?:TgMessage};
 type TgUpdate={message?:TgMessage;channel_post?:TgMessage;callback_query?:TgCallback};
-type VaultItem={chatId:number;messageId:number;title:string;episode:number|null;quality:string|null;fileName:string|null;mediaType:string;caption:string;createdAt:number};
+type VaultItem={chatId:number;messageId:number;title:string;episode:number|null;season:number|null;quality:string|null;language:string|null;sizeBytes:number|null;fileName:string|null;mediaType:string;caption:string;createdAt:number};
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
 async function telegram(token:string,method:string,payload:Record<string,unknown>){
  const response=await fetch("https://api.telegram.org/bot"+token+"/"+method,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
@@ -64,7 +64,9 @@ function parseVaultPost(message:TgMessage):VaultItem|null{
  if(title.length<2)return null;
  const mediaType=message.video?"video":message.document?"document":message.audio?"audio":message.animation?"animation":message.photo?"photo":"text";
  if(mediaType==="text")return null;
- return {chatId:message.chat.id,messageId:message.message_id,title,episode,quality:qualityLabel(sourceText),fileName,mediaType,caption:caption.slice(0,1000),createdAt:Date.now()};
+ const seasonMatch=sourceText.match(/\bS(\d{1,2})\s*E\s*\d{1,4}\b|\bseason\s*(\d{1,2})\b/i);
+ const languageMatch=sourceText.match(/\b(english|multi(?:ple)?\s*sub(?:title)?s?|chinese|mandarin|korean|japanese|thai|vietnamese|indonesian|spanish|arabic)\b/i);
+ return {chatId:message.chat.id,messageId:message.message_id,title,episode,season:seasonMatch?Number(seasonMatch[1]||seasonMatch[2]):null,quality:qualityLabel(sourceText),language:languageMatch?languageMatch[1].replace(/\s+/g," ").toLowerCase():null,sizeBytes:media?.file_size||null,fileName,mediaType,caption:caption.slice(0,1000),createdAt:Date.now()};
 }
 async function indexVaultPost(env:Env,message:TgMessage){
  const vault=env.MEDIA_VAULT;const configured=Number(env.TELEGRAM_MEDIA_VAULT_CHAT_ID);
@@ -80,34 +82,30 @@ async function indexVaultPost(env:Env,message:TgMessage){
 }
 function distance(a:string,b:string){const prev=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){let diagonal=prev[0];prev[0]=i;for(let j=1;j<=b.length;j++){const old=prev[j];prev[j]=Math.min(prev[j]+1,prev[j-1]+1,diagonal+(a[i-1]===b[j-1]?0:1));diagonal=old}}return prev[b.length]}
 function similarity(a:string,b:string){if(a===b)return 1;if(a.includes(b)||b.includes(a))return Math.min(a.length,b.length)/Math.max(a.length,b.length)+0.18;const max=Math.max(a.length,b.length);return max?1-distance(a,b)/max:0}
-async function ensureCanonicalTitleIndex(env:Env){
- const vault=env.MEDIA_VAULT;if(!vault||await vault.get("meta:canonical-title-index-v1"))return;
+async function listTitleKeys(env:Env){
+ const vault=env.MEDIA_VAULT;if(!vault)return [];
+ // Normalize legacy catalogue keys at read time. Avoid a one-shot migration that
+ // rewrites every item during a user's Telegram request and can time out.
  const result=await vault.list({prefix:"title:",limit:1000});
- const grouped=new Map<string,number[]>();const legacyKeys=result.keys.map(x=>x.name);
- for(const key of legacyKeys){
-  const ids=await vault.get(key,"json") as number[]|null;if(!Array.isArray(ids))continue;
-  for(const id of ids){
-   const item=await vault.get("item:"+id,"json") as VaultItem|null;if(!item)continue;
-   const canonical=canonicalSeriesTitle(item.title);if(!canonical)continue;
-   if(item.title!==canonical){item.title=canonical;await vault.put("item:"+id,JSON.stringify(item))}
-   const list=grouped.get(canonical)||[];if(!list.includes(id))list.push(id);grouped.set(canonical,list);
-  }
- }
- for(const [title,ids] of grouped){await vault.put("title:"+title,JSON.stringify(ids.slice(-250)));await vault.put("series-token:"+titleToken(title),title)}
- for(const key of legacyKeys){const title=key.slice(6);if(!grouped.has(title))await vault.delete(key)}
- await vault.put("meta:canonical-title-index-v1","1");
+ return [...new Set(result.keys.map(x=>canonicalSeriesTitle(x.name.slice(6))).filter(Boolean))].sort();
 }
-async function listTitleKeys(env:Env){const vault=env.MEDIA_VAULT;if(!vault)return [];await ensureCanonicalTitleIndex(env);const result=await vault.list({prefix:"title:",limit:1000});return result.keys.map(x=>x.name.slice(6)).filter(Boolean).sort()}
 async function searchTitles(env:Env,query:string){
  const q=normalizeTitle(query.replace(/\b(?:episode|ep|e)\s*[-:#]?\s*0*\d{1,4}\b/i,""));if(q.length<2)return [];
  const titles=await listTitleKeys(env);
  return titles.map(title=>({title,score:similarity(q,title)})).filter(x=>x.score>=0.48||x.title.split(" ").some(w=>w.startsWith(q))).sort((a,b)=>b.score-a.score||a.title.localeCompare(b.title)).slice(0,8);
 }
 async function getItems(env:Env,title:string){
- const ids=await env.MEDIA_VAULT?.get("title:"+title,"json") as number[]|null;
- if(!Array.isArray(ids))return [];
- const items=await Promise.all(ids.slice(-250).map(id=>env.MEDIA_VAULT!.get("item:"+id,"json") as Promise<VaultItem|null>));
- return items.filter((x):x is VaultItem=>!!x).sort((a,b)=>(a.episode??99999)-(b.episode??99999)||b.createdAt-a.createdAt);
+ const vault=env.MEDIA_VAULT;if(!vault)return [];
+ const keys=await vault.list({prefix:"title:",limit:1000});
+ const idSet=new Set<number>();
+ for(const key of keys.keys){
+  if(canonicalSeriesTitle(key.name.slice(6))!==title)continue;
+  const ids=await vault.get(key.name,"json") as number[]|null;
+  if(Array.isArray(ids))for(const id of ids)if(Number.isInteger(id))idSet.add(id);
+ }
+ const ids=[...idSet].slice(-500);
+ const items=await Promise.all(ids.map(id=>vault.get("item:"+id,"json") as Promise<VaultItem|null>));
+ return items.filter((x):x is VaultItem=>!!x).map(item=>({...item,title})).sort((a,b)=>(a.episode??99999)-(b.episode??99999)||b.createdAt-a.createdAt);
 }
 const row=(...buttons:Array<Record<string,unknown>>)=>buttons;
 async function sendMenu(token:string,chatId:number,text:string,keyboard:unknown){await telegram(token,"sendMessage",{chat_id:chatId,text,reply_markup:keyboard,disable_web_page_preview:true})}
@@ -124,32 +122,45 @@ async function showBrowse(env:Env,token:string,chatId:number,offset:number){
  const nav=[] as Array<Record<string,unknown>>;if(offset>0)nav.push({text:"‹ Previous",callback_data:"browse:"+Math.max(0,offset-12)});if(offset+12<titles.length)nav.push({text:"Next ›",callback_data:"browse:"+(offset+12)});
  await sendMenu(token,chatId,"📚 MaseNet Media Vault\nChoose a title ("+(offset+1)+"–"+Math.min(offset+12,titles.length)+" of "+titles.length+"):",{inline_keyboard:[...buttons,...(nav.length?[nav]:[]),row({text:"Search",callback_data:"home:search"})]});
 }
-async function showEpisodes(env:Env,token:string,chatId:number,id:string,page:number){
+function formatBytes(bytes:number|null){if(!bytes||bytes<1)return "Size unknown";const units=["B","KB","MB","GB"];let n=bytes,i=0;while(n>=1024&&i<units.length-1){n/=1024;i++}return n.toFixed(i===0?0:1)+" "+units[i]}
+function seasonLabel(item:VaultItem){return item.season===null?"Season unknown":"Season "+item.season}
+function episodeLabel(item:VaultItem){return item.episode===null?"Special / Unnumbered":"Episode "+item.episode}
+function filteredItems(items:VaultItem[],type:string,value:string){if(!type||!value)return items;if(type==="quality")return items.filter(x=>(x.quality||"unknown")===value);if(type==="language")return items.filter(x=>(x.language||"unknown")===value);if(type==="season")return items.filter(x=>String(x.season??"unknown")===value);return items}
+async function showCatalog(env:Env,token:string,chatId:number,id:string,page:number,type="",value=""){
  const title=await env.MEDIA_VAULT?.get("series-token:"+id);if(!title){await sendMenu(token,chatId,"That title selection has expired. Search for it again.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}
- const items=await getItems(env,title);const groups=new Map<string,VaultItem[]>();for(const item of items){const key=item.episode===null?"x":String(item.episode);const group=groups.get(key)||[];group.push(item);groups.set(key,group)}
- const episodes=[...groups.entries()].sort((a,b)=>(a[0]==="x"?99999:Number(a[0]))-(b[0]==="x"?99999:Number(b[0])));
- const size=8;const selected=episodes.slice(page*size,(page+1)*size);
- if(!selected.length){await sendMenu(token,chatId,"No episode files are indexed for this title yet.",{inline_keyboard:[row({text:"Back to titles",callback_data:"browse:0"})]});return}
- const buttons=selected.map(([ep])=>row({text:ep==="x"?"Special / Unnumbered":"Episode "+ep,callback_data:"episode:"+id+":"+ep}));
- const nav=[] as Array<Record<string,unknown>>;if(page>0)nav.push({text:"‹ Previous",callback_data:"episodes:"+id+":"+(page-1)});if((page+1)*size<episodes.length)nav.push({text:"Next ›",callback_data:"episodes:"+id+":"+(page+1)});
- await sendMenu(token,chatId,"📺 "+title+"\nSelect an available episode ("+episodes.length+" total):",{inline_keyboard:[...buttons,...(nav.length?[nav]:[]),row({text:"Back to titles",callback_data:"browse:0"})]});
+ const all=await getItems(env,title);const items=filteredItems(all,type,value);const size=8;const selected=items.slice(page*size,(page+1)*size);
+ if(!selected.length){await sendMenu(token,chatId,"No files match that filter. Choose another filter or clear it.",{inline_keyboard:[row({text:"Clear filters",callback_data:"catalog:"+id+":0"}),row({text:"Back to titles",callback_data:"browse:0"})]});return}
+ const label=(x:VaultItem)=>formatBytes(x.sizeBytes)+" • "+(x.season===null?"": "S"+String(x.season).padStart(2,"0"))+(x.episode===null?"Special":"E"+String(x.episode).padStart(2,"0"))+" • "+(x.fileName||x.quality||x.mediaType).slice(0,34);
+ const buttons=selected.map(item=>row({text:label(item).slice(0,60),callback_data:"filedetail:"+item.messageId}));
+ const filters=row({text:"Quality"+(type==="quality"?" ✓":""),callback_data:"filtermenu:"+id+":quality:0"},{text:"Language"+(type==="language"?" ✓":""),callback_data:"filtermenu:"+id+":language:0"},{text:"Season"+(type==="season"?" ✓":""),callback_data:"filtermenu:"+id+":season:0"});
+ const nav=[] as Array<Record<string,unknown>>;if(page>0)nav.push({text:"‹ BACK",callback_data:"catalog:"+id+":"+(page-1)+":"+type+":"+value});if((page+1)*size<items.length)nav.push({text:"NEXT ›",callback_data:"catalog:"+id+":"+(page+1)+":"+type+":"+value});
+ const active=type&&value?"\nFilter: "+type+" — "+value:"";
+ await sendMenu(token,chatId,"🎬 "+displayTitle(title)+"\nResults for "+displayTitle(title)+"\n"+items.length+" file results"+active+"\n\nChoose a file:",{inline_keyboard:[filters,...buttons,...(nav.length?[nav]:[]),row({text:"Clear filters",callback_data:"catalog:"+id+":0"},{text:"Back to titles",callback_data:"browse:0"})]});
 }
-async function showFiles(env:Env,token:string,chatId:number,id:string,episode:string){
+async function showFilterMenu(env:Env,token:string,chatId:number,id:string,type:string,page:number){
  const title=await env.MEDIA_VAULT?.get("series-token:"+id);if(!title)return;
- const items=await getItems(env,title);const matches=items.filter(x=>episode==="x"?x.episode===null:x.episode===Number(episode));
- if(!matches.length){await sendMenu(token,chatId,"No file result is available for that episode.",{inline_keyboard:[row({text:"Back to episodes",callback_data:"episodes:"+id+":0"})]});return}
- const buttons=matches.slice(0,12).map((item,i)=>row({text:(item.quality||"Quality unknown")+" • "+item.mediaType.toUpperCase()+" • File "+(i+1),callback_data:"file:"+item.messageId}));
- const details=matches.slice(0,12).map((item,i)=>(i+1)+". "+(item.fileName||item.mediaType.toUpperCase())+" — "+(item.quality||"Quality unknown")).join("\n");
- await sendMenu(token,chatId,"📁 "+title+" — "+(episode==="x"?"Special":"Episode "+episode)+"\n\n"+details+"\n\nChoose a file to receive the original Telegram post.",{inline_keyboard:[...buttons,row({text:"Back to episodes",callback_data:"episodes:"+id+":0"})]});
+ const items=await getItems(env,title);
+ const values=[...new Set(items.map(x=>type==="quality"?(x.quality||"unknown"):type==="language"?(x.language||"unknown"):String(x.season??"unknown")))].sort();
+ const selected=values.slice(page*12,(page+1)*12);
+ const buttons=selected.map(value=>row({text:value==="unknown"?"Unknown":value,callback_data:"filter:"+id+":"+type+":"+value+":"+page}));
+ await sendMenu(token,chatId,"Choose a "+type+" filter for "+displayTitle(title)+":",{inline_keyboard:[...buttons,row({text:"Clear filter",callback_data:"catalog:"+id+":0"}),row({text:"Back to results",callback_data:"catalog:"+id+":0"})]});
+}
+async function showFileDetails(env:Env,token:string,chatId:number,messageId:number){
+ const item=await env.MEDIA_VAULT?.get("item:"+messageId,"json") as VaultItem|null;
+ if(!item){await sendMenu(token,chatId,"That file is no longer indexed.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}
+ const details=["🎬 "+displayTitle(item.title),episodeLabel(item),seasonLabel(item),"Quality: "+(item.quality||"Unknown"),"Language: "+(item.language||"Unknown"),"File size: "+formatBytes(item.sizeBytes),"File: "+(item.fileName||item.mediaType.toUpperCase())];
+ await sendMenu(token,chatId,details.join("\n")+"\n\nChoose how to receive the original Media Vault post.",{inline_keyboard:[row({text:"Get original file",callback_data:"file:"+messageId}),row({text:"Back to results",callback_data:"series:"+titleToken(item.title)})]});
 }
 async function handleCallback(env:Env,token:string,callback:TgCallback){
  const chatId=callback.message?.chat?.id;if(!chatId)return;
  const data=callback.data||"";
  if(data==="home:search"){await sendMenu(token,chatId,"🔎 Send me the drama or movie title you want to find. You can type it naturally—even if you're unsure of the exact spelling.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"})]});return}
  if(data.startsWith("browse:")){await showBrowse(env,token,chatId,Math.max(0,Number(data.split(":")[1])||0));return}
- if(data.startsWith("series:")){await showEpisodes(env,token,chatId,data.slice(7),0);return}
- if(data.startsWith("episodes:")){const [,id,p]=data.split(":");await showEpisodes(env,token,chatId,id,Math.max(0,Number(p)||0));return}
- if(data.startsWith("episode:")){const [,id,ep]=data.split(":");await showFiles(env,token,chatId,id,ep);return}
+ if(data.startsWith("series:")){await showCatalog(env,token,chatId,data.slice(7),0);return}
+ if(data.startsWith("catalog:")){const [,id,p,type,value]=data.split(":");await showCatalog(env,token,chatId,id,Math.max(0,Number(p)||0),type||"",value||"");return}
+ if(data.startsWith("filtermenu:")){const [,id,type,p]=data.split(":");await showFilterMenu(env,token,chatId,id,type,Math.max(0,Number(p)||0));return}
+ if(data.startsWith("filter:")){const [,id,type,value,p]=data.split(":");await showCatalog(env,token,chatId,id,0,type,value);return}
+ if(data.startsWith("filedetail:")){await showFileDetails(env,token,chatId,Number(data.slice(10)));return}
  if(data.startsWith("file:")){const messageId=Number(data.slice(5));const item=await env.MEDIA_VAULT?.get("item:"+messageId,"json") as VaultItem|null;if(!item){await sendMenu(token,chatId,"That file is no longer indexed.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}await telegram(token,"forwardMessage",{chat_id:chatId,from_chat_id:item.chatId,message_id:item.messageId});return}
 }
 export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
