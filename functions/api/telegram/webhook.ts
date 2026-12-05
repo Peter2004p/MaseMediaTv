@@ -143,7 +143,7 @@ async function showCatalog(env:Env,token:string,chatId:number,id:string,page:num
  const title=await resolveSeriesTitle(env,id);if(!title){await sendMenu(token,chatId,"That title selection has expired. Search for it again.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}
  const all=await getItems(env,title);const items=filteredItems(all,type,value);const size=8;const selected=items.slice(page*size,(page+1)*size);
  if(!selected.length){await sendMenu(token,chatId,"No files match that filter. Choose another filter or clear it.",{inline_keyboard:[row({text:"Clear filters",callback_data:"catalog:"+id+":0"}),row({text:"Back to titles",callback_data:"browse:0"})]});return}
- const label=(x:VaultItem)=>[formatBytes(x.sizeBytes),seasonNumber(x)===null?"": "S"+String(seasonNumber(x)).padStart(2,"0"),x.episode==null?"Special":"E"+String(x.episode).padStart(2,"0"),x.quality||"Quality unknown"].filter(Boolean).join(" • ").slice(0,60);
+ const label=(x:VaultItem)=>[x.sizeBytes&&x.sizeBytes>0?formatBytes(x.sizeBytes):"",seasonNumber(x)===null?"": "S"+String(seasonNumber(x)).padStart(2,"0"),x.episode==null?"Special":"E"+String(x.episode).padStart(2,"0"),x.quality||"Quality unknown"].filter(Boolean).join(" • ").slice(0,60);
  const buttons=selected.map(item=>row({text:label(item).slice(0,60),callback_data:"filedetail:"+item.messageId}));
  const filters=row({text:"Quality"+(type==="quality"?" ✓":""),callback_data:"filtermenu:"+id+":quality:0"},{text:"Language"+(type==="language"?" ✓":""),callback_data:"filtermenu:"+id+":language:0"},{text:"Season"+(type==="season"?" ✓":""),callback_data:"filtermenu:"+id+":season:0"});
  const nav=[] as Array<Record<string,unknown>>;if(page>0)nav.push({text:"‹ BACK",callback_data:"catalog:"+id+":"+(page-1)+":"+type+":"+value});if((page+1)*size<items.length)nav.push({text:"NEXT ›",callback_data:"catalog:"+id+":"+(page+1)+":"+type+":"+value});
@@ -196,7 +196,7 @@ export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
    console.error("MaseNet Media Vault callback failed",detail);
    // Keep a short-lived, non-secret diagnostic so the failing callback can be
    // identified without exposing bot tokens, user messages, or media contents.
-   try{await env.MEDIA_VAULT?.put("diagnostic:callback:last",JSON.stringify({at:Date.now(),action:(callback.data||"").split(":")[0].slice(0,24),error:detail.slice(0,300)}),{expirationTtl:86400})}catch(writeError){console.error("Callback diagnostic write failed",writeError)}
+   try{await env.MEDIA_VAULT?.put("diagnostic:callback:last",JSON.stringify({at:Date.now(),action:(callback.data||"").split(":")[0].slice(0,24),callbackData:(callback.data||"").slice(0,64),error:detail.slice(0,300)}),{expirationTtl:86400})}catch(writeError){console.error("Callback diagnostic write failed",writeError)}
    const chatId=callback.message?.chat?.id;
    if(chatId){try{await sendMenu(token,chatId,"I couldn't load that selection just now. Please try again, or return to the title list.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"}),row({text:"Search titles",callback_data:"home:search"})]})}catch(sendError){console.error("Callback fallback message failed",sendError)}}
    // Return 200: Telegram should not keep retrying an interactive callback
