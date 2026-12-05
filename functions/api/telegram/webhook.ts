@@ -29,7 +29,7 @@ function canonicalSeriesTitle(value:string){
  title=title.replace(/^(?:(?:klandd|dramasubho|adrama)\s+)+/,"");
  const providers=["wetv","iqiyi","iq","netflix","nf","viu","viki","youku","mango tv","mango","tencent","disney plus","disney","prime video","amazon prime","ds"];
  let previous="";
- while(title!==previous){previous=title;for(const provider of providers){const escaped=provider.replace(/[.*+?^${}()|[\]\\]/g,"\\function normalizeTitle(value:string){return value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim().replace(/\s+/g," ")}");title=title.replace(new RegExp("(?:\\s+"+escaped+")+$","i"),"").trim();}}
+ while(title!==previous){previous=title;for(const provider of providers){if(title.endsWith(" "+provider))title=title.slice(0,-provider.length-1).trim();}}
  title=title.replace(/\s+(?:19|20)\d{2}$/,"").trim();
  return title;
 }
