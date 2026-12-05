@@ -31,6 +31,8 @@ function canonicalSeriesTitle(value:string){
  let previous="";
  while(title!==previous){previous=title;for(const provider of providers){if(title.endsWith(" "+provider))title=title.slice(0,-provider.length-1).trim();}}
  title=title.replace(/\s+(?:19|20)\d{2}$/,"").trim();
+ // Release filenames can prepend the franchise name to the actual series title.
+ title=title.replace(/^the lord of the rings\s+(?=the rings of power\b)/,"");
  return title;
 }
 function displayTitle(value:string){return value.split(" ").map(word=>word?word[0].toUpperCase()+word.slice(1):word).join(" ")}
@@ -84,6 +86,17 @@ async function indexVaultPost(env:Env,message:TgMessage){
 }
 function distance(a:string,b:string){const prev=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){let diagonal=prev[0];prev[0]=i;for(let j=1;j<=b.length;j++){const old=prev[j];prev[j]=Math.min(prev[j]+1,prev[j-1]+1,diagonal+(a[i-1]===b[j-1]?0:1));diagonal=old}}return prev[b.length]}
 function similarity(a:string,b:string){if(a===b)return 1;if(a.includes(b)||b.includes(a))return Math.min(a.length,b.length)/Math.max(a.length,b.length)+0.18;const max=Math.max(a.length,b.length);return max?1-distance(a,b)/max:0}
+function titleMatchScore(query:string,title:string){
+ if(query===title)return 1;
+ if(title.includes(query))return 0.9;
+ const queryWords=query.split(" ").filter(Boolean);
+ const titleWords=title.split(" ").filter(Boolean);
+ if(!queryWords.length||!titleWords.length)return 0;
+ const matched=queryWords.filter(word=>titleWords.some(candidate=>word===candidate||(word.length>=4&&candidate.length>=4&&distance(word,candidate)<=1)));
+ const coverage=matched.length/queryWords.length;
+ const precision=matched.length/titleWords.length;
+ return Math.max(coverage*0.8+precision*0.2,similarity(query,title)*0.75);
+}
 async function listTitleKeys(env:Env){
  const vault=env.MEDIA_VAULT;if(!vault)return [];
  const names:string[]=[];let cursor:string|undefined;
@@ -97,7 +110,7 @@ async function listTitleKeys(env:Env){
 async function searchTitles(env:Env,query:string){
  const q=normalizeTitle(query.replace(/\b(?:episode|ep|e)\s*[-:#]?\s*0*\d{1,4}\b/i,""));if(q.length<2)return [];
  const titles=await listTitleKeys(env);
- return titles.map(title=>({title,score:similarity(q,title)})).filter(x=>x.score>=0.48||x.title.split(" ").some(w=>w.startsWith(q))).sort((a,b)=>b.score-a.score||a.title.localeCompare(b.title)).slice(0,8);
+ return titles.map(title=>({title,score:titleMatchScore(q,title)})).filter(x=>x.score>=0.58).sort((a,b)=>b.score-a.score||a.title.localeCompare(b.title)).slice(0,8);
 }
 async function getItems(env:Env,title:string){
  const vault=env.MEDIA_VAULT;if(!vault)return [];
