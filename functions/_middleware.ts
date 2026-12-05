@@ -1,7 +1,7 @@
 import { withRouteDatabase } from "./_shared/turso-runtime.ts";
 
 interface Env {
-  DB?: D1Database;
+  DB: D1Database;
   // Set this Pages environment variable to "on" only during the final,
   // coordinated data-copy window. It is OFF when unset.
   MASENET_MAINTENANCE_MODE?: string;
