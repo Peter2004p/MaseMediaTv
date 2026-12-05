@@ -92,10 +92,15 @@ function titleMatchScore(query:string,title:string){
  const queryWords=query.split(" ").filter(Boolean);
  const titleWords=title.split(" ").filter(Boolean);
  if(!queryWords.length||!titleWords.length)return 0;
- const matched=queryWords.filter(word=>titleWords.some(candidate=>word===candidate||(word.length>=4&&candidate.length>=4&&distance(word,candidate)<=1)));
+ const used=new Set<string>();
+ const matched=queryWords.filter(word=>{
+  const candidate=titleWords.find(value=>!used.has(value)&&(word===value||(word.length>=4&&value.length>=4&&distance(word,value)<=1)));
+  if(candidate)used.add(candidate);
+  return Boolean(candidate);
+ });
  const coverage=matched.length/queryWords.length;
  const precision=matched.length/titleWords.length;
- return Math.max(coverage*0.8+precision*0.2,similarity(query,title)*0.75);
+ return queryWords.length===1?Math.max(coverage*0.8+precision*0.2,similarity(query,title)*0.75):coverage*0.8+precision*0.2;
 }
 async function listTitleKeys(env:Env){
  const vault=env.MEDIA_VAULT;if(!vault)return [];
