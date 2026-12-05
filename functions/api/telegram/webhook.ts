@@ -23,7 +23,7 @@ async function telegram(token:string,method:string,payload:Record<string,unknown
 function externalHttpsUrl(value:string):string|null{
  try{const url=new URL(value);if(url.protocol!=="https:"||url.username||url.password||url.hostname==="localhost"||url.hostname.endsWith(".localhost")||url.hostname.endsWith(".local"))return null;if(!url.hostname.includes(".")||/^\d+(\.\d+){3}$/.test(url.hostname)||url.hostname.startsWith("[")||url.hostname==="0.0.0.0")return null;return url.toString().slice(0,2000)}catch{return null}
 }
-function normalizeTitle(value:string){return value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim().replace(/\s+/g," ")}
+function normalizeTitle(value:string){return value.toLowerCase().normalize("NFKD").replace(/\p{M}/gu,"").replace(/[^\p{L}\p{N}]+/gu," ").trim().replace(/\s+/g," ")}
 function canonicalSeriesTitle(value:string){
  let title=normalizeTitle(value);
  title=title.replace(/^(?:(?:klandd|dramasubho|adrama)\s+)+/,"");
@@ -35,6 +35,8 @@ function canonicalSeriesTitle(value:string){
 }
 function displayTitle(value:string){return value.split(" ").map(word=>word?word[0].toUpperCase()+word.slice(1):word).join(" ")}
 function titleToken(title:string){let h=2166136261;for(let i=0;i<title.length;i++){h^=title.charCodeAt(i);h=Math.imul(h,16777619)}return (h>>>0).toString(36)}
+function encodeTitle(title:string){const bytes=new TextEncoder().encode(title);let binary="";for(const byte of bytes)binary+=String.fromCharCode(byte);return "v"+btoa(binary).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"")}
+async function seriesCallback(env:Env,title:string){const encoded=encodeTitle(title);if(("series:"+encoded).length<=64)return "series:"+encoded;const id=titleToken(title);await env.MEDIA_VAULT!.put("series-token:"+id,title);return "series:"+id}
 function episodeNumber(value:string){const seasonEpisode=value.match(/\bS\d{1,2}\s*E\s*0*(\d{1,4})\b/i);if(seasonEpisode)return Number(seasonEpisode[1]);const m=value.match(/\b(?:episode|ep|e)\s*[-:#]?\s*0*(\d{1,4})\b/i);return m?Number(m[1]):null}
 function qualityLabel(value:string):string|null{
  const text=value.toLowerCase().replace(/[._-]+/g," ");
@@ -122,18 +124,13 @@ async function sendMenu(token:string,chatId:number,text:string,keyboard:unknown)
 async function showTitles(env:Env,token:string,chatId:number,query:string,matches?:Array<{title:string;score:number}>){
  const results=matches??await searchTitles(env,query);
  if(!results.length){await sendMenu(token,chatId,"I couldn't find a close title match yet. Check the spelling or browse the catalogue.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"})]});return}
- const buttons=await Promise.all(results.map(async m=>{
-  const encoded="v"+btoa(m.title).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
-  if(("series:"+encoded).length<=64)return [{text:displayTitle(m.title).slice(0,60),callback_data:"series:"+encoded}];
-  const id=titleToken(m.title);await env.MEDIA_VAULT!.put("series-token:"+id,m.title);
-  return [{text:displayTitle(m.title).slice(0,60),callback_data:"series:"+id}];
- }));
+ const buttons=await Promise.all(results.map(async m=>[{text:displayTitle(m.title).slice(0,60),callback_data:await seriesCallback(env,m.title)}]));
  await sendMenu(token,chatId,"🎬 Matching titles for: "+query+"\nChoose a series to see its available episodes.",{inline_keyboard:[...buttons,row({text:"Browse all titles",callback_data:"browse:0"})]});
 }
 async function showBrowse(env:Env,token:string,chatId:number,offset:number){
  const titles=await listTitleKeys(env);const page=titles.slice(offset,offset+12);
  if(!page.length){await sendMenu(token,chatId,"No indexed titles yet. New eligible Media Vault posts appear here after they are indexed.",{inline_keyboard:[row({text:"Search titles",callback_data:"home:search"})]});return}
- const buttons=await Promise.all(page.map(async title=>{const id=titleToken(title);await env.MEDIA_VAULT!.put("series-token:"+id,title);return [{text:displayTitle(title).slice(0,60),callback_data:"series:"+id}]}));
+ const buttons=await Promise.all(page.map(async title=>[{text:displayTitle(title).slice(0,60),callback_data:await seriesCallback(env,title)}]));
  const nav=[] as Array<Record<string,unknown>>;if(offset>0)nav.push({text:"‹ Previous",callback_data:"browse:"+Math.max(0,offset-12)});if(offset+12<titles.length)nav.push({text:"Next ›",callback_data:"browse:"+(offset+12)});
  await sendMenu(token,chatId,"📚 MaseNet Media Vault\nChoose a title ("+(offset+1)+"–"+Math.min(offset+12,titles.length)+" of "+titles.length+"):",{inline_keyboard:[...buttons,...(nav.length?[nav]:[]),row({text:"Search",callback_data:"home:search"})]});
 }
@@ -146,7 +143,7 @@ function cleanFileName(item:VaultItem){const raw=String(item.fileName||"").split
 function filteredItems(items:VaultItem[],type:string,value:string){if(!type||!value)return items;if(type==="quality")return items.filter(x=>(x.quality||"unknown")===value);if(type==="language")return items.filter(x=>(languageValue(x)||"unknown")===value);if(type==="season")return items.filter(x=>String(seasonNumber(x)??"unknown")===value);return items}
 async function resolveSeriesTitle(env:Env,id:string):Promise<string|null>{
  if(id.startsWith("v")){
-  try{const raw=id.slice(1).replace(/-/g,"+").replace(/_/g,"/");return atob(raw+"=".repeat((4-raw.length%4)%4))}catch{return null}
+  try{const raw=id.slice(1).replace(/-/g,"+").replace(/_/g,"/");const binary=atob(raw+"=".repeat((4-raw.length%4)%4));const bytes=Uint8Array.from(binary,char=>char.charCodeAt(0));return new TextDecoder().decode(bytes)}catch{return null}
  }
  return await env.MEDIA_VAULT?.get("series-token:"+id)??null;
 }
@@ -176,7 +173,7 @@ async function showFileDetails(env:Env,token:string,chatId:number,messageId:numb
  const item=await env.MEDIA_VAULT?.get("item:"+messageId,"json") as VaultItem|null;
  if(!item){await sendMenu(token,chatId,"That file is no longer indexed.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}
  const details=["🎬 "+displayTitle(item.title),episodeLabel(item),seasonLabel(item),"Quality: "+(item.quality||"Unknown"),"Language: "+(languageValue(item)||"Unknown"),"File size: "+formatBytes(item.sizeBytes),"File: "+cleanFileName(item)];
- await sendMenu(token,chatId,details.join("\n")+"\n\nChoose how to receive the original Media Vault post.",{inline_keyboard:[row({text:"Get original file",callback_data:"file:"+messageId}),row({text:"Back to results",callback_data:"series:"+titleToken(item.title)})]});
+ await sendMenu(token,chatId,details.join("\n")+"\n\nChoose how to receive the original Media Vault post.",{inline_keyboard:[row({text:"Get original file",callback_data:"file:"+messageId}),row({text:"Back to results",callback_data:await seriesCallback(env,item.title)})]});
 }
 async function handleCallback(env:Env,token:string,callback:TgCallback){
  const chatId=callback.message?.chat?.id;if(!chatId)return;
