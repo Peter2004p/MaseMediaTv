@@ -109,10 +109,15 @@ async function getItems(env:Env,title:string){
 }
 const row=(...buttons:Array<Record<string,unknown>>)=>buttons;
 async function sendMenu(token:string,chatId:number,text:string,keyboard:unknown){await telegram(token,"sendMessage",{chat_id:chatId,text,reply_markup:keyboard,disable_web_page_preview:true})}
-async function showTitles(env:Env,token:string,chatId:number,query:string){
- const matches=await searchTitles(env,query);
- if(!matches.length){await sendMenu(token,chatId,"I couldn't find a close title match yet. Check the spelling or browse the catalogue.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"})]});return}
- const buttons=await Promise.all(matches.map(async m=>{const id=titleToken(m.title);await env.MEDIA_VAULT!.put("series-token:"+id,m.title);return [{text:displayTitle(m.title).slice(0,60),callback_data:"series:"+id}]}));
+async function showTitles(env:Env,token:string,chatId:number,query:string,matches?:Array<{title:string;score:number}>){
+ const results=matches??await searchTitles(env,query);
+ if(!results.length){await sendMenu(token,chatId,"I couldn't find a close title match yet. Check the spelling or browse the catalogue.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"})]});return}
+ const buttons=await Promise.all(results.map(async m=>{
+  const encoded="v"+btoa(m.title).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
+  if(("series:"+encoded).length<=64)return [{text:displayTitle(m.title).slice(0,60),callback_data:"series:"+encoded}];
+  const id=titleToken(m.title);await env.MEDIA_VAULT!.put("series-token:"+id,m.title);
+  return [{text:displayTitle(m.title).slice(0,60),callback_data:"series:"+id}];
+ }));
  await sendMenu(token,chatId,"🎬 Matching titles for: "+query+"\nChoose a series to see its available episodes.",{inline_keyboard:[...buttons,row({text:"Browse all titles",callback_data:"browse:0"})]});
 }
 async function showBrowse(env:Env,token:string,chatId:number,offset:number){
@@ -126,8 +131,14 @@ function formatBytes(bytes:number|null){if(!bytes||bytes<1)return "Size unknown"
 function seasonLabel(item:VaultItem){return item.season===null?"Season unknown":"Season "+item.season}
 function episodeLabel(item:VaultItem){return item.episode===null?"Special / Unnumbered":"Episode "+item.episode}
 function filteredItems(items:VaultItem[],type:string,value:string){if(!type||!value)return items;if(type==="quality")return items.filter(x=>(x.quality||"unknown")===value);if(type==="language")return items.filter(x=>(x.language||"unknown")===value);if(type==="season")return items.filter(x=>String(x.season??"unknown")===value);return items}
+async function resolveSeriesTitle(env:Env,id:string):Promise<string|null>{
+ if(id.startsWith("v")){
+  try{const raw=id.slice(1).replace(/-/g,"+").replace(/_/g,"/");return atob(raw+"=".repeat((4-raw.length%4)%4))}catch{return null}
+ }
+ return await env.MEDIA_VAULT?.get("series-token:"+id)??null;
+}
 async function showCatalog(env:Env,token:string,chatId:number,id:string,page:number,type="",value=""){
- const title=await env.MEDIA_VAULT?.get("series-token:"+id);if(!title){await sendMenu(token,chatId,"That title selection has expired. Search for it again.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}
+ const title=await resolveSeriesTitle(env,id);if(!title){await sendMenu(token,chatId,"That title selection has expired. Search for it again.",{inline_keyboard:[row({text:"Browse titles",callback_data:"browse:0"})]});return}
  const all=await getItems(env,title);const items=filteredItems(all,type,value);const size=8;const selected=items.slice(page*size,(page+1)*size);
  if(!selected.length){await sendMenu(token,chatId,"No files match that filter. Choose another filter or clear it.",{inline_keyboard:[row({text:"Clear filters",callback_data:"catalog:"+id+":0"}),row({text:"Back to titles",callback_data:"browse:0"})]});return}
  const label=(x:VaultItem)=>formatBytes(x.sizeBytes)+" • "+(x.season===null?"": "S"+String(x.season).padStart(2,"0"))+(x.episode===null?"Special":"E"+String(x.episode).padStart(2,"0"))+" • "+(x.fileName||x.quality||x.mediaType).slice(0,34);
@@ -138,7 +149,7 @@ async function showCatalog(env:Env,token:string,chatId:number,id:string,page:num
  await sendMenu(token,chatId,"🎬 "+displayTitle(title)+"\nResults for "+displayTitle(title)+"\n"+items.length+" file results"+active+"\n\nChoose a file:",{inline_keyboard:[filters,...buttons,...(nav.length?[nav]:[]),row({text:"Clear filters",callback_data:"catalog:"+id+":0"},{text:"Back to titles",callback_data:"browse:0"})]});
 }
 async function showFilterMenu(env:Env,token:string,chatId:number,id:string,type:string,page:number){
- const title=await env.MEDIA_VAULT?.get("series-token:"+id);if(!title)return;
+ const title=await resolveSeriesTitle(env,id);if(!title)return;
  const items=await getItems(env,title);
  const values=[...new Set(items.map(x=>type==="quality"?(x.quality||"unknown"):type==="language"?(x.language||"unknown"):String(x.season??"unknown")))].sort();
  const selected=values.slice(page*12,(page+1)*12);
@@ -210,7 +221,7 @@ export const onRequestPost:PagesFunction<Env>=async({request,env})=>{
   await sendMenu(token,chatId,"The catalogue search is temporarily unavailable. You can still browse the indexed titles below.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"}),row({text:"Search again",callback_data:"home:search"})]});
   return json({ok:true,recovered:true,searchUnavailable:true});
  }
- if(titleMatches.length&&titleMatches[0].score>=0.48){await showTitles(env,token,chatId,text);return json({ok:true,titleSearch:true})}
+ if(titleMatches.length&&titleMatches[0].score>=0.48){await showTitles(env,token,chatId,text,titleMatches);return json({ok:true,titleSearch:true})}
  try{const reply=await statelessReply(env,text,"You are MaseNet Assistant. Help with MaseNet navigation, external media links, playback troubleshooting and general questions. Be concise. If asked to find a vault episode, tell the user to type the title directly or tap Search; do not require a command. Never invent links or claim to search sources.");await telegram(token,"sendMessage",{chat_id:chatId,text:reply.slice(0,3900),reply_markup:baseKeyboard,disable_web_page_preview:true});return json({ok:true,stored:false,history:false})}
  catch{await sendMenu(token,chatId,"I couldn't reach the assistant right now. You can still search the Media Vault by title below.",baseKeyboard);return json({ok:true})}
  }catch(error){const detail=error instanceof Error?error.message:String(error);const recoveryChatId=update.message?.chat?.id;console.error("MaseNet Telegram message handler failed",detail);try{await env.MEDIA_VAULT?.put("diagnostic:message:last",JSON.stringify({at:Date.now(),kind:/^\/(start|help)/i.test(String(update.message?.text||""))?"start":"text",error:detail.slice(0,300)}),{expirationTtl:86400})}catch(writeError){console.error("Message diagnostic write failed",writeError)}if(recoveryChatId){try{await sendMenu(token,recoveryChatId,"I couldn't process that message just now. Please try again.",{inline_keyboard:[row({text:"Browse all titles",callback_data:"browse:0"}),row({text:"Search titles",callback_data:"home:search"})]})}catch(sendError){console.error("Message recovery send failed",sendError)}}return json({ok:true,recovered:true})}
